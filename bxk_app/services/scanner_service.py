@@ -202,95 +202,163 @@ def get_best_trade(
             trade["pop_reason"] = "Not calculated: a debit-strategy probability model is not available. Credit-condor OTM estimates do not apply."
         return result
 
-    if strategy == "auto":
+    auto_selection = strategy == "auto"
+    if auto_selection:
         rankings = rank_strategies(
-            safe_market_value(
-                market,
-                "score",
-                0,
-            ),
-            safe_market_value(
-                market,
-                "trend",
-                "UNKNOWN",
-            ),
-            safe_market_value(
-                market,
-                "vix_state",
-                "UNKNOWN",
-            ),
+            safe_market_value(market, "score", 0),
+            safe_market_value(market, "trend", "UNKNOWN"),
+            safe_market_value(market, "vix_state", "UNKNOWN"),
         )
-
         supported_strategies = {
             "Iron Condor",
             "Bull Put Credit Spread",
             "Bear Call Credit Spread",
         }
-
+        ranked_candidates = [
+            item for item in rankings
+            if item.get("name") in supported_strategies
+        ]
         approved_strategies = [
-            item
-            for item in rankings
-            if (
-                item.get("name")
-                in supported_strategies
-                and item.get("status")
-                == "APPROVED"
-            )
+            item for item in ranked_candidates
+            if item.get("status") == "APPROVED"
         ]
 
         if not approved_strategies:
+            rejections = [
+                {
+                    "strategy": item.get("name"),
+                    "status": item.get("status", "DENIED"),
+                    "reason": item.get("reason") or (
+                        f"Strategy is {item.get('status', 'DENIED')} and is not eligible for Auto selection."
+                    ),
+                }
+                for item in ranked_candidates
+            ]
+            reason = "No supported strategy met the Auto approval threshold."
+            if rejections:
+                reason += " " + " ".join(
+                    f"{item['strategy']}: {item['reason']}"
+                    for item in rejections
+                )
             return {
                 "status": "NO APPROVED STRATEGY",
                 "best_trade": None,
+                "reason": reason,
+                "message": reason,
+                "candidate_rejections": rejections,
                 "requested_contracts": contracts,
                 "requested_strategy": strategy,
                 "requested_dte": dte,
                 "requested_wing_width": wing_width,
-            }
-
-        selected_strategy = (
-            "Iron Condor" if target_pop is not None and any(
-                item["name"] == "Iron Condor" for item in approved_strategies
-            ) else approved_strategies[0]["name"]
-        )
-        if target_pop is not None and selected_strategy != "Iron Condor":
-            return {
-                "status": "NO APPROVED STRATEGY",
-                "best_trade": None,
-                "message": "Iron condors are not approved in the current market.",
                 "requested_target_pop": target_pop,
             }
 
+        if target_pop is not None:
+            if any(item["name"] == "Iron Condor" for item in approved_strategies):
+                candidate_strategies = ["Iron Condor"]
+            else:
+                reason = "Iron condors are not approved in the current market; the requested POP target cannot be applied."
+                return {
+                    "status": "NO APPROVED STRATEGY",
+                    "best_trade": None,
+                    "reason": reason,
+                    "message": reason,
+                    "candidate_rejections": [
+                        {
+                            "strategy": item.get("name"),
+                            "status": item.get("status", "DENIED"),
+                            "reason": item.get("reason") or "Not eligible for the requested iron-condor POP target.",
+                        }
+                        for item in ranked_candidates
+                    ],
+                    "requested_contracts": contracts,
+                    "requested_strategy": strategy,
+                    "requested_dte": dte,
+                    "requested_wing_width": wing_width,
+                    "requested_target_pop": target_pop,
+                }
+        else:
+            # Keep the ranker's existing order; do not alter volatility scoring or weights.
+            candidate_strategies = [
+                item["name"] for item in approved_strategies
+            ]
     elif strategy == "bull_put_credit_spread":
-        selected_strategy = "Bull Put Credit Spread"
-
+        candidate_strategies = ["Bull Put Credit Spread"]
     elif strategy == "bear_call_credit_spread":
-        selected_strategy = "Bear Call Credit Spread"
-
+        candidate_strategies = ["Bear Call Credit Spread"]
     else:
-        selected_strategy = "Iron Condor"
+        candidate_strategies = ["Iron Condor"]
 
-    if selected_strategy == "Bull Put Credit Spread":
-        result = build_best_bull_put(
-            wing_width=wing_width,
-            days_to_expiration=dte,
-            min_credit=1.00,
-        )
+    candidate_rejections = []
+    result = None
+    for selected_strategy in candidate_strategies:
+        if selected_strategy == "Bull Put Credit Spread":
+            candidate_result = build_best_bull_put(
+                wing_width=wing_width,
+                days_to_expiration=dte,
+                min_credit=1.00,
+            )
+        elif selected_strategy == "Bear Call Credit Spread":
+            candidate_result = build_best_bear_call(
+                wing_width=wing_width,
+                days_to_expiration=dte,
+                min_credit=1.00,
+            )
+        else:
+            candidate_result = build_best_trade(
+                wing_width=wing_width,
+                days_to_expiration=dte,
+                min_credit=1.00,
+                target_pop=target_pop,
+            )
 
-    elif selected_strategy == "Bear Call Credit Spread":
-        result = build_best_bear_call(
-            wing_width=wing_width,
-            days_to_expiration=dte,
-            min_credit=1.00,
-        )
+        if not isinstance(candidate_result, dict):
+            candidate_result = {
+                "status": "NO TRADE",
+                "best_trade": None,
+            }
+        result = candidate_result
+        if result.get("best_trade"):
+            # A built candidate still passes through the existing mandatory
+            # market and execution checks below. Never fall through a risk block.
+            break
 
-    else:
-        result = build_best_trade(
-            wing_width=wing_width,
-            days_to_expiration=dte,
-            min_credit=1.00,
-            target_pop=target_pop,
-        )
+        if auto_selection:
+            detail = (
+                result.get("reason")
+                or result.get("message")
+                or result.get("detail")
+                or result.get("error")
+                or result.get("status")
+                or "No valid structure was returned."
+            )
+            candidate_rejections.append(
+                {
+                    "strategy": selected_strategy,
+                    "status": result.get("status", "NO TRADE"),
+                    "reason": str(detail),
+                }
+            )
+            continue
+
+        # Manual selection is a direct request and never switches strategies.
+        break
+
+    if auto_selection and result is not None and not result.get("best_trade"):
+        reason = "No eligible Auto strategy produced a valid trade."
+        if candidate_rejections:
+            reason += " " + " ".join(
+                f"{item['strategy']}: {item['reason']}"
+                for item in candidate_rejections
+            )
+        result = {
+            **result,
+            "status": "NO TRADE",
+            "best_trade": None,
+            "reason": reason,
+            "message": reason,
+            "candidate_rejections": candidate_rejections,
+        }
 
     if isinstance(result, dict):
         result["requested_contracts"] = contracts
