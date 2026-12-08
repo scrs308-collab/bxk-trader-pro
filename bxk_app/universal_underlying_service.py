@@ -5,20 +5,14 @@ from typing import Any
 from bxk_app.broker_tastytrade import (
     tastytrade_api,
 )
+from bxk_app.product_scope import listed_underlying_symbol
 from bxk_app.underlyings import (
     UNDERLYINGS,
 )
 
 
 def normalize_symbol(symbol: str) -> str:
-    value = str(symbol or "").strip().upper()
-
-    if not value:
-        raise ValueError(
-            "Underlying symbol is required."
-        )
-
-    return value
+    return listed_underlying_symbol(symbol)
 
 
 def _safe_float(value):

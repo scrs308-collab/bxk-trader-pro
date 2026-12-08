@@ -43,9 +43,9 @@ export function updateCoach(data) {
     data.trade ?? "",
   ).toUpperCase();
 
-  let coachCommand = "WAIT";
+  let coachCommand = "MODEL CRITERIA NOT MET";
   let coachExplanation =
-    "Current conditions do not justify a new position.";
+    "Current conditions do not meet the model’s criteria.";
   let coachSize = "0 lots";
   let coachCredit = "--";
   const coachTakeProfit = "50%";
@@ -58,9 +58,9 @@ export function updateCoach(data) {
     recommendationState.includes("TRADE SMALL") ||
     tradeState.includes("SMALL")
   ) {
-    coachCommand = "TRADE SMALL";
+    coachCommand = "CONDITIONAL MODEL FIT";
     coachExplanation =
-      "Conditions are usable, but reduced position size is favored.";
+      "Some market conditions limit the model fit.";
     coachSize = "1 lot";
     coachReasonClass = "warning";
   } else if (
@@ -71,9 +71,9 @@ export function updateCoach(data) {
       !tradeState.includes("NO")
     )
   ) {
-    coachCommand = "OPEN POSITION";
+    coachCommand = "MODEL CRITERIA MET";
     coachExplanation =
-      "Trade quality meets the current BXK entry standards.";
+      "The setup meets the current BXK model criteria.";
 
     coachSize =
       score >= 90
@@ -91,9 +91,9 @@ export function updateCoach(data) {
     tradeState.includes("NO TRADE") ||
     tradeState.includes("WAIT")
   ) {
-    coachCommand = "WAIT";
+    coachCommand = "MODEL CRITERIA NOT MET";
     coachExplanation =
-      "Stand aside until the setup improves.";
+      "The setup does not meet the current BXK model criteria.";
     coachSize = "0 lots";
     coachReasonClass = "danger";
   }
@@ -102,9 +102,9 @@ export function updateCoach(data) {
     recommendationState.includes("MANAGE") ||
     recommendationState.includes("CLOSE")
   ) {
-    coachCommand = "MANAGE POSITION";
+    coachCommand = "OPEN-POSITION RESEARCH";
     coachExplanation =
-      "An open position requires active management.";
+      "The model is displaying research about an open position.";
     coachSize = "Open trade";
     coachReasonClass = "warning";
   }
@@ -119,7 +119,7 @@ export function updateCoach(data) {
     );
   } else if (score > 0) {
     coachReasonItems.push(
-      `Market score is ${Math.round(score)} and does not qualify for full size.`,
+      `Market score is ${Math.round(score)} under the BXK scoring model.`,
     );
   }
 

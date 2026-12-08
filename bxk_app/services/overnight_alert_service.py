@@ -13,6 +13,7 @@ from bxk_app.database import (
 from bxk_app.db_models.overnight_alert_state import (
     OvernightAlertState,
 )
+from bxk_app.overnight_risk import overnight_risk_label
 from bxk_app.services.overnight_risk_service import (
     get_live_overnight_risk,
 )
@@ -385,13 +386,7 @@ def build_overnight_sms(
         )
     )
 
-    recommendation = str(
-        payload.get(
-            "recommendation",
-            "",
-        )
-        or ""
-    ).strip().upper()
+    risk_label = overnight_risk_label(current)
 
     reason_code = str(
         payload.get(
@@ -430,11 +425,8 @@ def build_overnight_sms(
             + " / ".join(strikes)
         )
 
-    if recommendation:
-        parts.append(
-            "Action: "
-            + recommendation
-        )
+    if risk_label:
+        parts.append(f"Risk level: {risk_label}")
 
     if reason_code:
         parts.append(

@@ -563,3 +563,20 @@ def test_overnight_send_gate_suppresses_delivery():
 
     assert stored.state == "RED"
     assert stored.last_alerted_state is None
+
+
+def test_overnight_sms_reports_risk_levels_without_order_directives():
+    expected = [
+        ("GREEN", "Low Risk"),
+        ("YELLOW", "Moderate Risk"),
+        ("ORANGE", "Moderate Risk"),
+        ("RED", "High Risk"),
+        ("CRITICAL", "High Risk"),
+    ]
+    for state, label in expected:
+        data = payload(state)
+        data["recommendation"] = "EXIT_REVIEW"
+        message = service.build_overnight_sms("ORANGE", state, data)
+        assert f"Risk level: {label}" in message
+        assert "Action:" not in message
+        assert "EXIT_REVIEW" not in message

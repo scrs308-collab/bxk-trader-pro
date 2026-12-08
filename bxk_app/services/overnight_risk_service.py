@@ -747,6 +747,8 @@ def get_live_overnight_risk(
             "risk"
         ].get("state"),
 
+        "risk_label": worst["risk"].get("risk_label"),
+
         "recommendation": worst[
             "risk"
         ].get("recommendation"),
