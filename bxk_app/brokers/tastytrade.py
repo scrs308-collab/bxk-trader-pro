@@ -4,6 +4,7 @@ from typing import Any
 import requests
 
 from bxk_app.brokers.base import BrokerBase
+from bxk_app.product_scope import spx_order_leg_symbol
 from bxk_app.config import (
     BXK_LIVE_TRADING_ENABLED,
     TASTYTRADE_ACCOUNT_NUMBER,
@@ -1491,14 +1492,7 @@ class TastytradeBroker(BrokerBase):
                 raise ValueError("Debit strategy requires Debit price effect.")
 
         for leg in bxk_legs:
-            symbol = str(
-                leg.get("symbol") or ""
-            ).strip()
-
-            if not symbol:
-                raise ValueError(
-                    "Option leg is missing its symbol."
-                )
+            symbol = spx_order_leg_symbol(leg)
 
             tasty_legs.append({
                 "instrument-type": "Equity Option",

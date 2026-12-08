@@ -5,6 +5,8 @@ from urllib import response
 from numpy import rint
 import requests
 
+from bxk_app.product_scope import listed_underlying_symbol, validate_listed_chain
+
 from bxk_app.config import (
     TASTYTRADE_CLIENT_SECRET,
     TASTYTRADE_REFRESH_TOKEN,
@@ -457,12 +459,11 @@ class TastytradeAPI:
         return self.get_equity_quote(symbol)
 
     def get_nested_option_chain(self, symbol: str):
+        symbol = listed_underlying_symbol(symbol)
         headers = self.headers()
 
         if not headers:
             return None
-
-        symbol = symbol.upper().replace("$", "")
 
         try:
             response = requests.get(
@@ -475,7 +476,7 @@ class TastytradeAPI:
                 self.last_error = f"{response.status_code}: {response.text}"
                 return None
 
-            return response.json().get("data", {})
+            return validate_listed_chain(response.json().get("data", {}))
 
         except Exception as e:
             self.last_error = str(e)

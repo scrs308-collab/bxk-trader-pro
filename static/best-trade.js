@@ -1,3 +1,4 @@
+import { marketStateLabel, strategyFitLabel } from "./research-labels.js";
 import { brokerOrderLifecycle } from "./order-status.js?v=1";
 import { hasTradingAccess } from "./access-control.js?v=4";
 import { BEST_TRADE_URL } from "./config.js";
@@ -268,10 +269,10 @@ const response = await fetch(
       !executionReady
         ? "WAIT FOR FRESH QUOTE"
         : manualPreviewReady
-          ? `MANUAL FIT · ${trade.playbook_status || "CAUTION"}`
+          ? `MANUAL PREVIEW · ${strategyFitLabel(trade.playbook_status || "CAUTION")}`
           : tradeApproved
-            ? recommendation
-            : "NO TRADE";
+            ? marketStateLabel(recommendation)
+            : "MODEL CRITERIA NOT MET";
 
     const missionStatusClass =
       tradeExecutable
@@ -647,7 +648,7 @@ const buyingPower =
       >
         ${
           tradeExecutable
-            ? (manualPreviewReady ? "REVIEW MANUAL TRADE" : "ENTER TRADE")
+            ? (manualPreviewReady ? "REVIEW MANUAL TRADE" : "REVIEW TRADE DETAILS")
             : executionReady
               ? "NO TRADE"
               : "REFRESH FOR LIVE QUOTE"

@@ -2,6 +2,7 @@
 from zoneinfo import ZoneInfo
 
 from bxk_app.broker_tastytrade import tastytrade_api
+from bxk_app.product_scope import listed_underlying_symbol
 from bxk_app.live_option_engine import (
     get_live_market_data,
     mid_price,
@@ -12,23 +13,7 @@ MARKET_TIMEZONE = ZoneInfo("America/New_York")
 
 
 def normalize_symbol(symbol: str) -> str:
-    if not isinstance(symbol, str):
-        raise ValueError(
-            "Underlying symbol must be a string."
-        )
-
-    normalized = (
-        symbol.strip()
-        .upper()
-        .replace("$", "")
-    )
-
-    if not normalized:
-        raise ValueError(
-            "Underlying symbol cannot be empty."
-        )
-
-    return normalized
+    return listed_underlying_symbol(symbol)
 
 
 def calculate_actual_dte(

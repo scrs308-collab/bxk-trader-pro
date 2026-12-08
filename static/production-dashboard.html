@@ -267,7 +267,7 @@
         BXK Market Readiness
     </div>
 
-    <div class="thermo-status" id="thermoStatus">
+    <div class="thermo-status" id="thermoStatus" aria-describedby="marketReadinessMethodology">
         WAIT
     </div>
 
@@ -296,6 +296,10 @@
     <div class="thermo-message" id="thermoMessage">
         Waiting for market...
     </div>
+
+    <p class="thermo-message" id="marketReadinessMethodology">
+      Readiness colors summarize the model’s market conditions: green means criteria met, amber means some conditions limit the model fit, and red means criteria not met. Rules use market inputs such as volatility and trend plus applicable trade metrics. A readiness color does not recommend a trade, a position size, or an action. Market-hours and execution checks are separate safeguards.
+    </p>
 
     <div class="thermo-blockers">
   <div class="thermo-blockers-title">
@@ -330,7 +334,7 @@
     <div class="coach-command-block">
 
       <div class="coach-eyebrow">
-        MISSION STATUS
+        RESEARCH STATUS
       </div>
 
       <div
@@ -353,22 +357,22 @@
     <div class="coach-metrics">
 
       <div class="coach-metric">
-        <span>Position Size</span>
+        <span>Model Lots (Illustrative)</span>
         <strong id="coachSize">--</strong>
       </div>
 
       <div class="coach-metric">
-        <span>Minimum Credit</span>
+        <span>Modeled Credit</span>
         <strong id="coachCredit">--</strong>
       </div>
 
       <div class="coach-metric">
-        <span>Take Profit</span>
+        <span>Example Profit Threshold</span>
         <strong id="coachTakeProfit">--</strong>
       </div>
 
       <div class="coach-metric">
-        <span>Stop Rule</span>
+        <span>Example Stop Threshold</span>
         <strong id="coachStop">--</strong>
       </div>
 
@@ -392,7 +396,7 @@
       <section class="card decision-card">
 
     <div class="card-label">
-        Decision
+        Model Assessment
     </div>
 
     <div
@@ -478,8 +482,14 @@
       BXK Strategy Playbook
     </div>
 
-    <div id="strategyPlaybook">
-      Loading strategy recommendations...
+    <div class="thermo-message" id="strategyResearchMethodology">
+      <p>Strategy Scores are research measures, not probabilities of profit or trade recommendations. Predefined rules add or subtract points based on market factors such as trend and volatility and, where available, expected move, price movement, and option quotes. The score is limited to 0–100.</p>
+      <p>For the same market inputs and research parameters, the model produces the same research signals for all users. Connected account balances, positions and risk displays reflect the individual account and are separate from general market research.</p>
+      <p>You decide whether a trade is appropriate. <a href="/terms#research-and-brokerage">Research and brokerage disclosures</a></p>
+    </div>
+
+    <div id="strategyPlaybook" aria-describedby="strategyResearchMethodology">
+      Loading strategy research...
     </div>
   </section>
 </div>

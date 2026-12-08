@@ -8,6 +8,7 @@ import {
   getStatusIcon,
 } from "./utils.js";
 import { updateCoach } from "./coach.js";
+import { marketStateLabel, strategyFitLabel } from "./research-labels.js";
 
 export function setScore(score) {
   const safeScore = Math.max(
@@ -213,17 +214,17 @@ export function updateThermometer(score, data = {}) {
   }
 
   if (finalDecision === "ENTER TRADE") {
-    setText("thermoStatus", "TRADE WINDOW OPEN");
+    setText("thermoStatus", "MODEL CRITERIA MET");
     setText(
       "thermoMessage",
-      "Market conditions support entry.",
+      "The model’s market and score criteria are met.",
     );
     status?.classList.add("ready");
   } else if (finalDecision === "TRADE SMALL") {
-    setText("thermoStatus", "TRADE SMALL");
+    setText("thermoStatus", "CONDITIONAL MODEL FIT");
     setText(
       "thermoMessage",
-      "Strong setup with one or more market limitations.",
+      "The model score is strong, with one or more market limitations.",
     );
     status?.classList.add("warming");
   } else if (
@@ -233,7 +234,7 @@ export function updateThermometer(score, data = {}) {
     setText("thermoStatus", "CAUTION");
     setText(
       "thermoMessage",
-      "Trade quality is acceptable, but conditions do not support full size.",
+      "Some market or model criteria limit the overall fit.",
     );
     status?.classList.add("caution");
   } else if (safeScore >= 50) {
@@ -247,7 +248,7 @@ export function updateThermometer(score, data = {}) {
     setText("thermoStatus", "WAIT");
     setText(
       "thermoMessage",
-      "No approved trade setup.",
+      "The model’s readiness criteria are not met.",
     );
     status?.classList.add("wait");
   }
@@ -543,10 +544,18 @@ function renderMarketSummary(data) {
       ? "ES-ONLY"
       : overnightSessionState;
 
-  const overnightRecommendation = String(
-    overnightRisk.recommendation ||
-    "NONE",
-  ).toUpperCase();
+  // Fall back to the same state mapping during a rolling backend release.
+  const overnightRiskLabels = {
+    GREEN: "Low Risk",
+    YELLOW: "Moderate Risk",
+    ORANGE: "Moderate Risk",
+    RED: "High Risk",
+    CRITICAL: "High Risk",
+  };
+  const overnightRiskLabel =
+    overnightRisk.available === true
+      ? overnightRiskLabels[overnightState] || "Not Available"
+      : "Not Available";
 
   const overnightStateColors = {
     GREEN: "#22c55e",
@@ -560,8 +569,9 @@ function renderMarketSummary(data) {
   };
 
   const overnightStateColor =
-    overnightStateColors[overnightState] ||
-    "#94a3b8";
+    overnightRisk.available === true
+      ? overnightStateColors[overnightState] || "#94a3b8"
+      : "#94a3b8";
 
   const overnightEstimatedSpx =
     overnightReference.estimated_spx;
@@ -669,8 +679,7 @@ function renderMarketSummary(data) {
       : stabilityObserving
         ? "Stability signal is still observing opening conditions."
         : (
-            data.recommendation ||
-            "No recommendation available."
+            marketStateLabel(data.final_decision || rawMarketPermission)
           );
 
 
@@ -1044,7 +1053,7 @@ function renderMarketSummary(data) {
             font-weight: 800;
           "
         >
-          &#9679; ${overnightState}
+          &#9679; ${overnightRiskLabel}
         </span>
 
         <span
@@ -1061,6 +1070,24 @@ function renderMarketSummary(data) {
       <div class="market-summary-recommendation">
         ${overnightStatusMessage}
       </div>
+
+      <details class="market-summary-recommendation">
+        <summary>How overnight risk is measured</summary>
+        <p>
+          The model estimates SPX using the baseline SPX close plus the move
+          in ES from its baseline. For each supported SPX iron condor, it compares
+          the distance to the nearer short strike with the distance at the
+          baseline close. Below 35% of that distance used is Low Risk,
+          35% to below 80% is Moderate Risk, and 80% or more or a strike breach
+          is High Risk. The headline reflects the highest model state across
+          monitored positions and is unavailable without usable inputs.
+        </p>
+        <p>
+          The same market inputs and position terms yield the same risk
+          category. This is a model estimate, not personalized advice or a
+          trade instruction. You make your own trading decisions.
+        </p>
+      </details>
 
       <div
         class="market-summary-grid"
@@ -1156,10 +1183,8 @@ function renderMarketSummary(data) {
         style="margin-top: 14px;"
       >
         <div class="market-summary-metric">
-          <span>Recommendation</span>
-          <strong>
-            ${overnightRecommendation}
-          </strong>
+          <span>Model State</span>
+          <strong>${overnightStateColors[overnightState] ? overnightState : "UNAVAILABLE"}</strong>
         </div>
 
         <div class="market-summary-metric">
@@ -1220,11 +1245,11 @@ function renderMarketSummary(data) {
 
     <div class="market-summary-outlook">
       <div class="card-label">
-        Current Trade Outlook
+        Current Market Assessment
       </div>
 
       <div class="market-summary-permission">
-        ${marketPermission}
+        ${marketPermission === "MARKET CLOSED" ? marketPermission : marketStateLabel(marketPermission)}
       </div>
 
       <div class="market-summary-recommendation">
@@ -1547,7 +1572,7 @@ function renderStrategyPlaybook(data) {
         strategyDetails[name] || {
           description:
             strategy.reason ||
-            "Strategy evaluated by the BXK recommendation engine.",
+            "Strategy evaluated by the BXK research engine.",
           conditions:
             strategy.reason ||
             "See current market analysis.",
@@ -1594,9 +1619,10 @@ function renderStrategyPlaybook(data) {
     },
   );    
      strategies.push({
-  name: "No Trade",
+  name: "Readiness Criteria Not Met",
   description:
-    "Protect capital when BXK entry requirements are not satisfied.",
+    "Indicates whether the model has ruled out new-entry readiness.",
+  statusLabel: finalDecision === "NO TRADE" ? "RESEARCH FLAG ACTIVE" : "RESEARCH FLAG INACTIVE",
   conditions:
     "Weak score Â· Poor premium Â· Conflicting market conditions",
   risk: "None",
@@ -1640,7 +1666,7 @@ function renderStrategyPlaybook(data) {
                 <strong>${strategy.name}</strong>
 
                 <span class="strategy-status ${statusClass}">
-                  ${strategy.status}
+                  ${strategy.statusLabel || strategyFitLabel(strategy.status)}
                 </span>
               </div>
 
@@ -1701,7 +1727,7 @@ function renderStrategyPlaybook(data) {
 
 <div class="strategy-protocol-section">
   <div class="strategy-protocol-title">
-    Decision
+    Model Output
   </div>
 
   <div class="strategy-decision-grid">
@@ -2055,7 +2081,7 @@ export function updateDashboard(data, updateChecklist) {
     data.trade ?? "",
   ).toUpperCase();
 
-  setText("recommendation", data.recommendation);
+  setText("recommendation", marketStateLabel(data.final_decision || data.recommendation));
   setText(
     "confidence",
     `Confidence: ${data.confidence ?? "--"}`,
@@ -2065,7 +2091,7 @@ export function updateDashboard(data, updateChecklist) {
   ).toUpperCase();
 
   let recommendationAction =
-    "MONITOR MARKET";
+    "MARKET RESEARCH";
 
   if (!isMarketLive(data)) {
     recommendationAction =
@@ -2075,13 +2101,13 @@ export function updateDashboard(data, updateChecklist) {
     recommendationState.includes("ENTER TRADE")
   ) {
     recommendationAction =
-      "OPEN POSITION";
+      "MODEL CRITERIA MET";
   } else if (
     recommendationState.includes("TRADE SMALL") ||
     tradeState.includes("SMALL")
   ) {
     recommendationAction =
-      "REDUCE SIZE";
+      "CONDITIONAL MODEL FIT";
   } else if (
     recommendationState.includes("NO TRADE") ||
     recommendationState.includes("WAIT") ||
@@ -2089,13 +2115,13 @@ export function updateDashboard(data, updateChecklist) {
     tradeState.includes("WAIT")
   ) {
     recommendationAction =
-      "WAIT FOR BETTER SETUP";
+      "MODEL CRITERIA NOT MET";
   } else if (
     recommendationState.includes("MANAGE") ||
     recommendationState.includes("CLOSE")
   ) {
     recommendationAction =
-      "MANAGE OPEN POSITION";
+      "OPEN-POSITION RESEARCH";
   }
 
   setText(
@@ -2108,7 +2134,7 @@ setScore(data.score);
 setText(
   "tradeState",
   isMarketLive(data)
-    ? (tradeState || "--")
+    ? marketStateLabel(tradeState)
     : "MARKET CLOSED",
 );
 
@@ -2162,13 +2188,13 @@ setText(
     tradeState.includes("NO TRADE")
   ) {
     regimeDescription =
-      "Conditions do not currently justify a new position.";
+      "The model’s current criteria are not met.";
   } else if (
     tradeState.includes("CAUTION") ||
     tradeState.includes("SMALL")
   ) {
     regimeDescription =
-      "Conditions are usable, but reduced size and tighter discipline are favored.";
+      "Some market conditions limit model fit.";
   }
 
   

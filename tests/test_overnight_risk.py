@@ -124,3 +124,18 @@ def test_module_is_explicitly_observation_only():
 
     assert result["observation_only"] is True
     assert result["execution_authorized"] is False
+
+
+def test_overnight_risk_keeps_model_states_with_neutral_risk_labels():
+    expected = [
+        (7707.98, "GREEN", "Low Risk"),
+        (7703.00, "YELLOW", "Moderate Risk"),
+        (7699.00, "ORANGE", "Moderate Risk"),
+        (7696.00, "RED", "High Risk"),
+        (7695.00, "CRITICAL", "High Risk"),
+    ]
+    for price, state, label in expected:
+        result = risk_at(price)
+        assert result["state"] == state
+        assert result["risk_label"] == label
+        assert result["execution_authorized"] is False

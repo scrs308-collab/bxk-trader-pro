@@ -1,3 +1,17 @@
+_OVERNIGHT_RISK_LABELS = {
+    "GREEN": "Low Risk",
+    "YELLOW": "Moderate Risk",
+    "ORANGE": "Moderate Risk",
+    "RED": "High Risk",
+    "CRITICAL": "High Risk",
+}
+
+
+def overnight_risk_label(state):
+    """Return the research label; unavailable states have no estimated risk."""
+    return _OVERNIGHT_RISK_LABELS.get(str(state or "").strip().upper())
+
+
 def _safe_float(value):
     try:
         number = float(value)
@@ -177,6 +191,7 @@ def calculate_overnight_risk(
         "execution_authorized": False,
 
         "state": state,
+        "risk_label": overnight_risk_label(state),
         "recommendation": recommendation,
         "reason_code": reason_code,
 

@@ -34,60 +34,27 @@ function getPositionStatusClass(pnl) {
 function getPositionRecommendation(position) {
   const coach = position?.coach;
 
-  if (
-    coach &&
-    typeof coach.recommendation === "string" &&
-    coach.recommendation.trim()
-  ) {
-    const label =
-      coach.recommendation
-        .trim()
-        .toUpperCase();
-
-    const riskLevel =
-      String(
-        coach.risk_level || "",
-      ).toUpperCase();
-
-    let className = "neutral";
-
-    if (
-      label.includes("CLOSE") ||
-      label.includes("EXIT")
-    ) {
-      className = "profit";
-    }
-
-    if (
-      riskLevel === "MODERATE" ||
-      riskLevel === "HIGH"
-    ) {
-      className = "warning";
-    }
-
-    if (
-      riskLevel === "CRITICAL" ||
-      label.includes("REVIEW")
-    ) {
-      className = "loss";
-    }
-
-    const messages = Array.isArray(
-      coach.messages,
-    )
-      ? coach.messages.filter(Boolean)
-      : [];
-
-    const message =
-      coach.headline ||
-      messages[0] ||
-      "Follow the Position Coach recommendation.";
-
-    return {
-      label,
-      className,
-      message,
+  if (coach?.risk_level) {
+    const riskLevel = String(coach.risk_level).trim().toUpperCase();
+    const riskStates = {
+      LOW: {label: "Low Risk", className: "neutral"},
+      MODERATE: {label: "Moderate Risk", className: "warning"},
+      HIGH: {label: "High Risk", className: "warning"},
+      CRITICAL: {label: "High Risk", className: "loss"},
     };
+    if (Object.hasOwn(riskStates, riskLevel)) {
+      const headline = {
+        "Position needs review": "Open position is at a loss.",
+        "Position health needs review": "Position health score is in the danger range.",
+        "Position health warrants caution": "Position health score is in the caution range.",
+      };
+      return {
+        ...riskStates[riskLevel],
+        message: Object.hasOwn(headline, coach.headline)
+          ? headline[coach.headline]
+          : coach.headline || "Position risk is a model estimate.",
+      };
+    }
   }
 
   const pnlPercent = Number(
@@ -101,10 +68,10 @@ function getPositionRecommendation(position) {
     pnlPercent >= 75
   ) {
     return {
-      label: "CLOSE POSITION",
+      label: "75% Profit Threshold Met",
       className: "profit",
       message:
-        "Strong profit target achieved. Protect the gain.",
+        "Position has reached at least 75% of maximum profit.",
     };
   }
 
@@ -113,7 +80,7 @@ function getPositionRecommendation(position) {
     pnlPercent >= 50
   ) {
     return {
-      label: "CONSIDER EXIT",
+      label: "50% Profit Threshold Met",
       className: "profit",
       message:
         "Position has reached at least 50% of maximum profit.",
@@ -125,7 +92,7 @@ function getPositionRecommendation(position) {
     pnlPercent <= -100
   ) {
     return {
-      label: "REVIEW NOW",
+      label: "Loss Threshold Reached",
       className: "loss",
       message:
         "Loss has reached or exceeded the original credit.",
@@ -139,10 +106,10 @@ function getPositionRecommendation(position) {
     pnlPercent >= 25
   ) {
     return {
-      label: "CLOSE POSITION",
+      label: "Expiration-Day Profit Threshold Met",
       className: "warning",
       message:
-        "Expiration-day profit is available. Avoid unnecessary late-day risk.",
+        "Position is at least 25% of maximum profit and expires today.",
     };
   }
 
@@ -154,15 +121,15 @@ function getPositionRecommendation(position) {
       label: "EXPIRATION DAY",
       className: "warning",
       message:
-        "Position expires today. Monitor short strikes closely.",
+        "Position expires today.",
     };
   }
 
   return {
-    label: "HOLD",
+    label: "No Threshold Reached",
     className: "neutral",
     message:
-      "Position remains open and has not reached an exit threshold.",
+      "Position remains open and has not crossed the displayed profit or loss thresholds.",
   };
 }
 
@@ -1060,7 +1027,7 @@ function renderPositionCard(position) {
       >
         <div class="position-v10-coach-heading">
           <span>
-            BXK POSITION COACH
+            BXK POSITION ANALYSIS
           </span>
 
           <strong>
