@@ -47,7 +47,12 @@ def create_preview_app(*, settings, standalone_enabled, session_verifier, signin
         response.headers["Vary"] = "Cookie"
         response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # Chromium nulls Origin on native form POSTs under no-referrer.
+        # Keep same-origin form requests usable without sending referrers to
+        # other origins. The exact HTTPS Origin checks remain mandatory.
+        response.headers["Referrer-Policy"] = (
+            "same-origin" if signin is not None and runtime is not None else "no-referrer"
+        )
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "connect-src 'self'; img-src 'self' data:; base-uri 'none'; " +
