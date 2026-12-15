@@ -38,7 +38,9 @@ class PreviewSigninTest(unittest.TestCase):
     def test_cookie_login_logout_and_no_order_routes(self):
         with self.make() as c:
             self.assertEqual(c.get("/").status_code, 303)
-            self.assertEqual(c.get("/login").status_code, 200)
+            form = c.get("/login")
+            self.assertEqual(form.status_code, 200)
+            self.assertEqual(form.headers["referrer-policy"], "same-origin")
             data = {"username": "owner", "password": "synthetic"}
             reply = c.post("/login", data=data, headers={"Origin": ORIGIN})
             self.assertEqual(reply.status_code, 303)
@@ -56,9 +58,9 @@ class PreviewSigninTest(unittest.TestCase):
     def test_denial_rate_limit_and_origin(self):
         with self.make() as c:
             headers = {"Origin": ORIGIN}
-            for origin in ("https://wrong.invalid", None):
+            for origin in ("https://wrong.invalid", "null", None):
                 reply = c.post("/login", data={"username":"owner","password":"synthetic"},
-                               headers={"Origin": origin} if origin else {})
+                               headers={"Origin": origin, "Referer": ORIGIN + "/login"} if origin else {"Referer": ORIGIN + "/login"})
                 self.assertEqual(reply.status_code, 403)
             self.assertFalse(self.calls)
             for username, password in (("owner","wrong"),("viewer","synthetic"),
