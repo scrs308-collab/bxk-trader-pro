@@ -77,3 +77,23 @@ staging-specific Candle subscription mapping, actual feed observation
 using the explicit refresh path, then comparison against legacy and
 TradingView at matched times. Validate full app in isolated staging
 before any merge or deployment. No production change authorized.
+
+## Verified final CI and Railway read-only discovery
+
+GitHub Actions run 49441988779 at commit 6f6e0cf0ef5a69e8d743f52647303fb7e7b29f52
+completed successfully: **85 tests passed**, including six actual Chromium
+browser checks and one actual installed SDK test. The initial new panel-close
+assertion timed out. Observing the open attribute and making the synthetic
+HTML/JS responses explicitly UTF-8 resolved it; browser test now verifies
+underlying snapshot cleared and score placeholder after both keyboard and
+pointer collapse, plus reopening without accumulating requests.
+
+Read-only Railway discovery confirmed the existing staging project
+bxk-unified-workbench-staging, environment staging, service bxk-runtime-staging
+has latest deployment SUCCESS and source branch feature/unified-trade-workbench.
+It has no pending staged change and the existing auth/preview/live flag names
+are present; values were deliberately not read. It is NOT the regime feature
+branch. No service/config/deployment changes were made. Do not repoint the
+existing workbench runtime without explicit approval; prefer an isolated
+regime validation service/environment or a carefully reviewed combined branch.
+Actual live-feed and full-app validation remain pending.
