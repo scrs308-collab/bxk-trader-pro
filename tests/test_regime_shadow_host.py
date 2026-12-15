@@ -21,7 +21,7 @@ const events=[], requests=[];
 const chart={setSnapshot:(d,o)=>events.push(['snapshot',d,o]),clear:r=>events.push(['clear',r])};
 const fetcher=(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}));
 require(process.argv[1]);
-const response=(status,d)=>({status,ok:status===200,headers:{get:()=> 'application/json'},json:async()=>d});
+const response=(status,d)=>({status,ok:status===200,headers:{get:k=> k==="X-BXK-Server-Time"?"2026-12-14T15:00:00+00:00": "application/json"},json:async()=>d});
 (async()=>{
  const host=window.BXKRegimeShadowHost.start(chart,{fetcher,documentRef:doc});
  assert.equal(requests.length,1);
@@ -32,7 +32,9 @@ const response=(status,d)=>({status,ok:status===200,headers:{get:()=> 'applicati
  r.resolve(response(200,{old:true}));await tick();assert.equal(events.filter(x=>x[0]==='snapshot').length,0);
  doc.hidden=false;listeners.get('visibilitychange')();assert.equal(requests.length,2);
  requests[1].resolve(response(200,{new:true}));await tick();
- assert.deepEqual(events.at(-1),['snapshot',{new:true},{mode:'shadow'}]);
+ assert.equal(events.at(-1)[0],'snapshot');assert.deepEqual(events.at(-1)[1],{new:true});
+ assert.equal(events.at(-1)[2].mode,'shadow');assert.equal(events.at(-1)[2].clock.serverMs,Date.parse('2026-12-14T15:00:00+00:00'));
+ assert.ok(events.at(-1)[2].clock.uncertaintyMs>=0);
  host.refresh();assert.equal(requests.length,3);
  requests[2].resolve(response(403,{}));await tick();
  assert.match(events.at(-1)[1],/denied/);assert.equal(listeners.size,0);

@@ -4,6 +4,8 @@ No trading router, provider session, database migration, worker startup or
 login by default. Optional sign-in is a separate explicitly gated release.
 """
 from pathlib import Path
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -23,10 +25,23 @@ HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 </main></body></html>"""
 
 
-def create_preview_app(*, settings, standalone_enabled, session_verifier, signin=None):
-    app = FastAPI(title="BXK Regime Preview", docs_url=None, redoc_url=None,
-                  openapi_url=None)
+def create_preview_app(*, settings, standalone_enabled, session_verifier, signin=None, feed_runner=None):
     runtime = None
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        task = (asyncio.create_task(feed_runner(runtime))
+                if runtime is not None and callable(feed_runner) else None)
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(title="BXK Regime Preview", docs_url=None, redoc_url=None,
+                  openapi_url=None, lifespan=lifespan)
 
     def verified_owner(request: Request):
         token = request.cookies.get(COOKIE)

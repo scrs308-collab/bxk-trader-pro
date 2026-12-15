@@ -43,5 +43,10 @@ def verify(token):
     from bxk_app.services.auth_service import verify_session_token
     return verify_session_token(token)
 
+feed_runner = None
+if enabled and settings.allowed and signin is not None and os.environ.get("BXK_REGIME_FEED_ENABLED") == "true":
+    from bxk_app.regime_readonly_feed import build_feed_runner
+    feed_runner = build_feed_runner(os.environ, config.DATABASE_URL)
+
 app = create_preview_app(settings=settings, standalone_enabled=enabled,
-                         session_verifier=verify, signin=signin)
+                         session_verifier=verify, signin=signin, feed_runner=feed_runner)

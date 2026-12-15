@@ -77,7 +77,7 @@ class BXKRegimeShadowChart extends HTMLElement {
    <div class="legend"><label><input type="checkbox" data-overlay="mean" checked><span style="color:#f2c96d">Session mean</span></label><label><input type="checkbox" data-overlay="opening" checked><span style="color:#7aabf2">Opening EM</span></label><label><input type="checkbox" data-overlay="remaining" checked><span style="color:#aa91f3">Remaining EM</span></label><label><input type="checkbox" data-overlay="screens"><span style="color:#54ccaa">Strike screens</span></label></div>
    <div class="metrics" id="metrics"></div><div class="foot"><div id="mode">No data</div><div id="reason" role="status">Waiting for shadow snapshot.</div><p id="source"></p><p>Regime and strike screens are research only; not trade approval or executable option strikes.</p></div></section>`;
    this.$=id=>this.shadowRoot.getElementById(id);
-   this.report=null;this.mode="history";this.rows=[];this.lastAsOf=-Infinity;this.follow=true;
+   this.report=null;this.clock=null;this.mode="history";this.rows=[];this.lastAsOf=-Infinity;this.follow=true;
    this.$("session").addEventListener("change",()=>{this.follow=false;this.pick();});
    this.$("cursor").addEventListener("input",()=>{this.follow=false;this.render();});
    this.$("latest").addEventListener("click",()=>{this.follow=true;if(this.report?.rows.length){this.$("session").value=this.report.rows.at(-1).session_date;this.pick();}});
@@ -93,7 +93,7 @@ class BXKRegimeShadowChart extends HTMLElement {
  }
  // Host chooses historical display explicitly; shadow display enforces local freshness.
  // Delayed shadow responses are dropped. Invalid/new unavailable responses clear old information.
- setSnapshot(data,{mode="history"}={}){
+ setSnapshot(data,{mode="history",clock=null}={}){
    if(!["history","shadow"].includes(mode)){this.clear("Unsupported display mode");return false;}
    if(mode!==this.mode){this.lastAsOf=-Infinity;this.follow=true;}
    this.mode=mode;
@@ -102,7 +102,18 @@ class BXKRegimeShadowChart extends HTMLElement {
    catch{this.clear("Invalid snapshot; display cleared.");return false;}
    const asof=stamp(d.as_of);
    if(mode==="shadow"&&asof<this.lastAsOf)return false;
-   if(mode==="shadow"&&asof>Date.now()){this.clear("Future snapshot; display cleared.");return false;}
+   if(mode==="shadow"){
+     // Accept time only from the authenticated response, not the PC wall clock.
+     // Upper bound (server timestamp + entire request RTT + monotonic elapsed)
+     // is deliberately conservative for expiration. No future tolerance.
+     if(!clock||![clock.serverMs,clock.received,clock.uncertaintyMs].every(num)||
+        clock.uncertaintyMs<0||clock.uncertaintyMs>8000||
+        performance.now()<clock.received||performance.now()-clock.received>8000){
+       this.clear("Server clock unavailable; display cleared.");return false;
+     }
+     if(asof>clock.serverMs){this.clear("Future snapshot; display cleared.");return false;}
+     this.clock={...clock};
+   }
    if(!d.rows.length){this.lastAsOf=asof;this.clear(d.reason.replaceAll("_"," "));return true;}
    if(mode==="shadow"&&!this.isFresh(d)){this.clear("Stale or future snapshot; display cleared.");return false;}
    this.lastAsOf=asof;
@@ -113,7 +124,13 @@ class BXKRegimeShadowChart extends HTMLElement {
    this.$("session").disabled=this.$("latest").disabled=false;
    this.$("session").value=!this.follow&&dates.includes(oldDay)?oldDay:dates.at(-1);this.pick(this.follow?null:oldTime);return true;
  }
- isFresh(d){const now=Date.now(), capture=stamp(d.captured_at), end=stamp(d.rows.at(-1).bar_end);return now>=stamp(d.as_of)&&now>=capture&&now-capture<=60000&&now>=end&&now-end<=420000;}
+ isFresh(d){
+   if(!this.clock)return false;
+   const elapsed=performance.now()-this.clock.received;
+   if(!num(elapsed)||elapsed<0)return false;
+   const now=this.clock.serverMs+this.clock.uncertaintyMs+elapsed, capture=stamp(d.captured_at), end=stamp(d.rows.at(-1).bar_end);
+   return this.clock.serverMs>=stamp(d.as_of)&&now-stamp(d.as_of)<=60000&&now-capture<=60000&&now-end<=420000;
+ }
  checkFresh(){if(this.mode==="shadow"&&this.report&&!this.isFresh(this.report))this.clear("Snapshot expired; waiting for refreshed data.");}
  pick(oldTime=null){
    this.rows=this.report.rows.filter(r=>r.session_date===this.$("session").value);

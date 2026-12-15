@@ -22,14 +22,15 @@
       <script defer src="/static/regime-shadow-chart.js"></script>
       <bxk-regime-shadow-chart id="regime-shadow"></bxk-regime-shadow-chart>
 
-      document.getElementById("regime-shadow")
-        .setSnapshot(snapshot, {mode: "shadow"});
+      // Use the authenticated host controller, which supplies the verified
+      // server-clock anchor and bounded monotonic request duration.
+      BXKRegimeShadowHost.start(document.getElementById("regime-shadow"));
 
   On failed request call `clear("Shadow data unavailable")`. Use
   `mode: "history"` only for explicit offline/historical preview.
   Host must enforce request identity, session authorization, data-source
   access, a verified server-side capture and bounded refresh. No live endpoint
-  or refresh calls are implemented here. Chart must not affect scanner,
+  or refresh calls are implemented in the chart itself. Chart must not affect scanner,
   candidate ranking, risk checks, preview/submit or strategy selection.
 
 ## Behavior

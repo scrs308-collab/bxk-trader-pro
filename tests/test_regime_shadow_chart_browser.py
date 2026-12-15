@@ -70,14 +70,14 @@ class ChartBrowserTest(unittest.TestCase):
             self.page.close()
 
     def load(self, report=None, mode="history"):
-        return self.page.evaluate("({d,mode})=>document.getElementById('regime-preview').setSnapshot(d,{mode})",
+        return self.page.evaluate("({d,mode})=>document.getElementById('regime-preview').setSnapshot(d,{mode,clock:mode===\"shadow\"?{serverMs:window.shadowTestClock,received:performance.now(),uncertaintyMs:0}:null})",
                                   {"d": self.report if report is None else report, "mode": mode})
 
     def text(self, selector):
         return self.chart.locator(selector).inner_text()
 
     def freeze(self, extra=0):
-        self.page.evaluate("({t,extra})=>{window.shadowTestClock=Date.parse(t)+extra;Date.now=()=>window.shadowTestClock}",
+        self.page.evaluate("({t,extra})=>{window.shadowTestClock=Date.parse(t)+extra;window.shadowMonotonic=1;Date.now=()=>window.shadowTestClock-3600000;Object.defineProperty(performance,\"now\",{configurable:true,value:()=>window.shadowMonotonic})}",
                            {"t":self.report["as_of"],"extra":extra})
 
     def test_actual_file_load_and_navigation(self):
@@ -111,7 +111,7 @@ class ChartBrowserTest(unittest.TestCase):
         self.freeze()
         self.assertTrue(self.load(mode="shadow"))
         self.assertIn("CURRENT SNAPSHOT", self.text("#mode"))
-        self.page.evaluate("window.shadowTestClock+=61000")
+        self.page.evaluate("window.shadowTestClock+=61000;window.shadowMonotonic+=61000")
         self.chart.locator("#reason").filter(has_text="Snapshot expired").wait_for(timeout=3000)
         self.assertEqual(self.text("#score"), "—")
         self.assertFalse(self.load(mode="shadow"))
@@ -119,6 +119,17 @@ class ChartBrowserTest(unittest.TestCase):
         bad = dict(self.report, entry_permission="APPROVED")
         self.assertFalse(self.load(bad))
         self.assertEqual(self.text("#status"), "WAIT / NO DATA")
+
+    def test_server_clock_ignores_fast_and_slow_pc_and_rejects_future(self):
+        self.freeze()
+        self.assertTrue(self.load(mode="shadow"))  # PC wall clock 1h behind
+        self.page.evaluate("Date.now=()=>window.shadowTestClock+3600000")
+        self.assertTrue(self.load(mode="shadow"))  # PC wall clock 1h ahead
+        self.page.evaluate("window.shadowTestClock-=1000")
+        self.assertFalse(self.load(mode="shadow"))
+        self.assertIn("Future snapshot",self.text("#reason"))
+        self.assertFalse(self.page.evaluate("(d)=>document.getElementById('regime-preview').setSnapshot(d,{mode:'shadow'})",self.report))
+        self.assertIn("Server clock unavailable",self.text("#reason"))
 
     def test_old_response_dropped_and_no_data_clears(self):
         self.freeze()

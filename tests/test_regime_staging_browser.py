@@ -36,7 +36,7 @@ class StagingBrowserTest(unittest.TestCase):
                         route.fulfill(content_type="application/javascript; charset=utf-8",body=(ROOT/"static"/url.rsplit("/",1)[-1]).read_text())
                     elif url=="http://bxk-shadow.test/api/regime-shadow/snapshot":
                         requests.append(route.request.method)
-                        route.fulfill(content_type="application/json",body=json.dumps(report))
+                        route.fulfill(content_type="application/json",headers={"X-BXK-Server-Time":report["as_of"]},body=json.dumps(report))
                     else:
                         unexpected.append(url)
                         route.abort()

@@ -149,6 +149,9 @@ def create_shadow_router(*, enabled=False, cache=None, owner_dependency=None):
             result = cache.read(owner.get("user_id"))
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail="Owner data scope mismatch", headers=headers) from exc
+        # Owner-scoped UTC response clock, sampled AFTER the cache read.
+        # The browser bounds transfer latency using its monotonic clock.
+        headers["X-BXK-Server-Time"] = utc(cache.clock()).isoformat()
         return JSONResponse(result, headers=headers)
 
     return router

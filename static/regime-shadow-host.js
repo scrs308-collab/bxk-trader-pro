@@ -12,6 +12,7 @@ function start(chart, {fetcher=window.fetch.bind(window), periodMs=15000, timeou
    if(!running||documentRef.hidden||active)return;
    clearTimeout(timer);timer=null;
    const id=++generation, controller=new AbortController();active=controller;
+   const started=performance.now();
    const deadline=setTimeout(()=>controller.abort(),timeoutMs);
    try{
      const response=await fetcher(ENDPOINT,{method:"GET",credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal,headers:{"Accept":"application/json"}});
@@ -21,7 +22,12 @@ function start(chart, {fetcher=window.fetch.bind(window), periodMs=15000, timeou
      const data=await response.json();
      if(!running||generation!==id)return;
      if(controller.signal.aborted)throw Error("Shadow request expired");
-     chart.setSnapshot(data,{mode:"shadow"});
+     const received=performance.now(), elapsed=received-started;
+     const raw=response.headers.get("X-BXK-Server-Time");
+     const serverMs=typeof raw==="string"&&/(?:Z|[+-]\d{2}:\d{2})$/.test(raw)?Date.parse(raw):NaN;
+     if(!Number.isFinite(serverMs)||!Number.isFinite(elapsed)||elapsed<0||elapsed>timeoutMs)
+       throw Error("Unverified server clock");
+     chart.setSnapshot(data,{mode:"shadow",clock:{serverMs,received,uncertaintyMs:elapsed}});
    }catch{
      if(running&&id===generation)chart.clear("Shadow request unavailable; waiting for refresh.");
    }finally{

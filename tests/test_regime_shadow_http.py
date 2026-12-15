@@ -51,6 +51,7 @@ class ShadowHTTPTest(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         self.assertEqual(r.json()["reason"],"SHADOW_FEED_NOT_CONNECTED")
         self.assertIn("no-store",r.headers["cache-control"])
+        self.assertEqual(datetime.fromisoformat(r.headers["X-BXK-Server-Time"]),self.now)
 
     def test_publish_read_age_and_isolation(self):
         with self.assertRaises(PermissionError):
