@@ -86,11 +86,12 @@ the full offline pytest suite. Browser CI remains separate.
 The preview sign-in is additionally gated by BXK_REGIME_SIGNIN_ENABLED=true,
 an exact HTTPS BXK_REGIME_PREVIEW_ORIGIN, and fixed Railway project,
 environment and service identities. The database must use its dedicated
-private hostname regime-preview-db.railway.internal and database railway,
+private hostname postgres.railway.internal and database railway,
 with no URL query overrides. Do not copy production credentials or data.
-The DB service name and database name are proposed; verify the actual template
-configuration before enabling anything. The standalone flags remain off in
-Railway pending provisioning and verification.
+The dedicated managed Railway Postgres service has been provisioned with the
+verified private hostname and database name above. Use the service reference
+`${{Postgres.DATABASE_URL}}` on the preview app, never a copied URL or production
+credential. The standalone flags remain off pending staged launch approval.
 
 The optional sign-in routes are GET/POST /login and POST /logout only. Login
 uses existing database password verification and revision-bound sessions;
