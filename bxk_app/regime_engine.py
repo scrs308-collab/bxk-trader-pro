@@ -43,7 +43,7 @@ def _session_bar(b):
             and e - s == FIVE and e <= cutoff)
 
 
-def replay(bars, config=RegimeConfig(), *, manual_credit=None):
+def replay(bars, config=RegimeConfig(), *, manual_credit=None, technical_postclose=None):
     """Start with sufficient prior RTH warmup, sorted by bar start.
 
     Duplicate or out-of-order bars raise instead of silently updating state;
@@ -60,6 +60,7 @@ def replay(bars, config=RegimeConfig(), *, manual_credit=None):
     count = 0
     session_bars = []
     previous_start = None
+    technical_postclose = technical_postclose or {}
     gap = False
     for b in bars:
         if not _aware(b.start) or not _aware(b.end):
@@ -80,6 +81,12 @@ def replay(bars, config=RegimeConfig(), *, manual_credit=None):
             if session is not None and history and history[-1].end != history[-1].session_close:
                 history.clear()
                 returns.clear()
+            elif session is not None and history:
+                # The shadow builder verifies the complete settled post-close
+                # SPX pair. Technical studies alone consume it, after the prior
+                # cash session and before the next cash open. Never change RV,
+                # opening anchors, session extrema, confirmation or chart rows.
+                history.extend(technical_postclose.get(session, ()))
             session = day
             state = RegimeState()
             gap = (start.hour, start.minute) != (9, 30)
