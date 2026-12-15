@@ -27,3 +27,9 @@ These are provisional test thresholds, not probabilities or rules to hold a trad
 Initial user-export check: 17 complete windows from Nov. 17 through Dec. 11, 2026; 3 of 17 moved at least 20 points (2 up, 1 down). The simple down-break signal flagged 7 of those days; none finished 20+ points down. The export contained Dec. 14 (held out, −22.97 points) but did not cover the Dec. 15 closing window. No raw market data included in the branch.
 
 V1 excludes shortened sessions. If they are later supported, use the actual published product close minus five minutes, maintain separate baselines, and verify event and receipt times before displaying a live panel.
+
+## One-minute pilot and continuous-contract caveat
+
+Run `python3 compare_with_volume.py SPX.csv ES.csv --holdout-from 2026-12-14` with volumes present in the ES file. No raw market data is included here. The Dec. 15 pilot matched 15 sessions: 13 before the held-out dates, but only 3 with the required ten prior ES volume observations. On those three, volume confirmation blocked two false alarms and one correct 20-point directional call. It also blocked both held-out downside moves: the five-minute ES volume ratios were 0.40× and 1.20× versus the unchanged 1.25× threshold. These are chart-close outcomes, not verified option settlement or fill results.
+
+[CME's customary equity-index roll date](https://www.cmegroup.com/trading/equity-index/rolldates.html) is Dec. 14, 2026. The ES1! export does not identify the constituent contract month. Verify [TradingView switch markers](https://www.tradingview.com/support/solutions/43000689313-switching-continuous-futures-contracts/) or provider contract metadata before interpreting volume across the roll. Report roll exposure as unverified if metadata is absent; compare non-roll or same-contract observations separately and do not infer the roll caused either move. Retain ES volume as context in the next test, without retuning this pilot or deploying it.
