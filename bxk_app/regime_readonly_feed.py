@@ -189,6 +189,10 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
             or len({s.event_symbol for s in symbols}) != len(REQUIRED)):
         raise ValueError("Verified one-to-one symbol mapping required")
     trial = env.get("BXK_REGIME_FEED_TRIAL_ONLY")
+    postclose_setting = env.get("BXK_REGIME_FEED_POSTCLOSE_TECHNICAL", "false")
+    if postclose_setting not in ("true", "false") or (postclose_setting == "true" and trial != "false"):
+        raise ValueError("Post-close technical profile requires dedicated renewable mode")
+    postclose = postclose_setting == "true"
     if trial == "true":
         if any(key in env for key in ("BXK_REGIME_FEED_CLIENT_SECRET",
                                        "BXK_REGIME_FEED_REFRESH_TOKEN")):
@@ -252,7 +256,7 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
             started = asyncio.get_running_loop().time()
             result = await runtime.refresh_once(review=review, permission_check=permitted,
                 streamer_factory=lambda: streamer_type(session), candle_event_type=candle_type,
-                symbols=symbols)
+                symbols=symbols,postclose=postclose)
             # Stop at first failure. No automatic retry or degraded-data fallback.
             if not result.get("rows") or attempt+1 == attempts:
                 return
