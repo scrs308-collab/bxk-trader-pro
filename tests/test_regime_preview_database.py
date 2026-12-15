@@ -107,6 +107,26 @@ with TestClient(app, base_url="https://testserver") as client:
     assert client.get(path).status_code == 401
     client.cookies.set(COOKIE, issue())
     assert client.get(path).status_code == 200
+# Exercise real database credentials, token issuance and cookie transport through
+# the optional login factory; no hosted boundary is simulated or bypassed.
+from bxk_app.regime_preview_app import create_preview_app
+from bxk_app.regime_staging import StagingShadowSettings
+from bxk_app.services.auth_service import authenticate_database_credentials
+from bxk_app.services.system_settings_service import hash_app_password
+mutate(password_hash=hash_app_password("synthetic-staging-password"))
+origin = "https://testserver"
+login_app = create_preview_app(
+    settings=StagingShadowSettings(True,"staging",True,True,False,str(owner)),
+    standalone_enabled=True, session_verifier=verify_session_token,
+    signin=dict(origin=origin, authenticate=authenticate_database_credentials,
+                issue=create_database_session_token, ttl_seconds=1800))
+with TestClient(login_app, base_url=origin, follow_redirects=False) as c:
+    response = c.post("/login", data={"username":"stage-owner","password":"synthetic-staging-password"},
+                      headers={"Origin":origin})
+    assert response.status_code == 303, response.text
+    assert c.get(path).status_code == 200
+    mutate(session_version=2)
+    assert c.get(path).status_code == 401
 assert not attempts
 engine.dispose()
 """
