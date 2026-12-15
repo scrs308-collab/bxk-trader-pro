@@ -56,3 +56,23 @@ configuration applies automatically to production.
 Sources reviewed: https://developer.tastytrade.com/oauth/
 https://developer.tastytrade.com/reference/accounts-and-customers/getApiQuoteTokens/
 https://developer.tastytrade.com/docs/guides/stream-market-data/
+
+## One-shot credential and endpoint preflight (feed remains off)
+
+After confirming with the provider that the owner may request quote tokens
+for this isolated personal preview, create a NEW OAuth application and
+personal grant with **read only** (not trade/openid). Keep both secrets
+private. Connect to the dedicated staging service using Railway SSH, then:
+
+    /app/.venv/bin/python -m tools.regime_feed_preflight
+
+The CLI checks the exact Railway identity, private DB host, preview and
+sign-in flags, and requires trading and feed disabled. It prompts for
+explicit confirmation and masked credentials. It performs only the two
+fixed REST calls; it opens no WebSocket, writes no secrets or configuration,
+and prints only the validated endpoint, scope echo status, and entitlement
+level. Do not capture or share credential input. An omitted scope response
+does not prove the grant's permissions; verify them in the provider portal.
+An API-level quote token does not establish exact symbol availability,
+historical coverage, redistribution/display rights, or allowed cadence.
+These require separate review before any streaming trial.

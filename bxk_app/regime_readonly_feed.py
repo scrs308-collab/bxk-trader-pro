@@ -6,6 +6,7 @@ read-only grant, entitlement, exact quote URL/symbols and cash-session review.
 """
 import asyncio
 import json
+import re
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -27,53 +28,62 @@ def _safe_quote_url(value):
     try:
         p = urlsplit(value)
         return (p.scheme == "wss" and p.hostname and p.netloc == p.hostname
+                and re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", p.hostname)
+                and value == "wss://" + p.hostname + "/realtime"
                 and p.path == "/realtime" and not p.query and not p.fragment)
     except (ValueError, TypeError):
         return False
 
 
-class QuoteOnlySession:
-    """Minimal SDK DXLink session interface. No general REST session.
+async def _request_quote(*, secret, refresh, client_factory=None):
+    """Two fixed REST calls. Never return or log the OAuth access token."""
+    if not secret or not refresh:
+        raise ValueError("Dedicated quote configuration incomplete")
+    if client_factory is None:
+        from httpx2 import AsyncClient
+        client_factory = AsyncClient
+    async with client_factory(timeout=8, follow_redirects=False,
+                              trust_env=False, headers={"User-Agent": USER_AGENT}) as client:
+        token = await client.post(BASE + "/oauth/token", json={
+            "grant_type": "refresh_token", "refresh_token": refresh,
+            "client_secret": secret, "scope": "read"})
+        token.raise_for_status()
+        data = token.json()
+        if (not isinstance(data, dict) or
+                str(data.get("token_type", "")).lower() != "bearer" or
+                not isinstance(data.get("access_token"), str) or
+                not data["access_token"] or
+                ("scope" in data and data["scope"] != "read")):
+            raise PermissionError("Read-only token not verified")
+        response = await client.get(BASE + "/api-quote-tokens",
+                    headers={"Authorization": "Bearer " + data["access_token"]})
+        response.raise_for_status()
+        quote = response.json().get("data", {})
+        if (not isinstance(quote, dict) or quote.get("level") != "api" or
+                not _safe_quote_url(quote.get("dxlink-url")) or
+                not isinstance(quote.get("token"), str) or not quote["token"]):
+            raise PermissionError("Expected realtime quote entitlement not verified")
+        return quote, "echoed_read" if "scope" in data else "not_echoed"
 
-    Exact OAuth request scope is read, independently verified dedicated grant.
-    Even if its provider token were unexpectedly broader, this interface can
-    only exchange tokens and GET api-quote-tokens. No credentials logged.
-    """
+
+class QuoteOnlySession:
+    """Minimal SDK interface; fixed REST paths and independently reviewed URL."""
     client_kwargs = {"follow_redirects": False, "trust_env": False}
 
     def __init__(self, *, secret, refresh, quote_url, client_factory=None):
         if not secret or not refresh or not _safe_quote_url(quote_url):
             raise ValueError("Dedicated quote configuration incomplete")
         self._secret, self._refresh, self._quote_url = secret, refresh, quote_url
-        if client_factory is None:
-            from httpx2 import AsyncClient
-            client_factory = AsyncClient
         self._client_factory = client_factory
 
     async def _get(self, path):
         if path != "/api-quote-tokens":
             raise PermissionError("Quote-only path required")
-        async with self._client_factory(timeout=8, follow_redirects=False,
-                                        trust_env=False, headers={"User-Agent": USER_AGENT}) as client:
-            token = await client.post(BASE + "/oauth/token", json={
-                "grant_type": "refresh_token", "refresh_token": self._refresh,
-                "client_secret": self._secret, "scope": "read"})
-            token.raise_for_status()
-            data = token.json()
-            if (data.get("token_type", "").lower() != "bearer" or
-                    not isinstance(data.get("access_token"), str) or
-                    not data["access_token"] or
-                    ("scope" in data and data["scope"] != "read")):
-                raise PermissionError("Read-only token not verified")
-            response = await client.get(BASE + path,
-                        headers={"Authorization": "Bearer " + data["access_token"]})
-            response.raise_for_status()
-            quote = response.json().get("data", {})
-            if (quote.get("level") != "api" or
-                    quote.get("dxlink-url") != self._quote_url or
-                    not isinstance(quote.get("token"), str) or not quote["token"]):
-                raise PermissionError("Expected realtime quote entitlement not verified")
-            return {"dxlink-url": self._quote_url, "token": quote["token"]}
+        quote, _ = await _request_quote(secret=self._secret, refresh=self._refresh,
+                                         client_factory=self._client_factory)
+        if quote["dxlink-url"] != self._quote_url:
+            raise PermissionError("Expected realtime quote endpoint not verified")
+        return {"dxlink-url": self._quote_url, "token": quote["token"]}
 
 
 def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.utc),
