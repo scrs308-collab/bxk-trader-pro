@@ -5,7 +5,7 @@ No production dashboard, credentials, external network or order submission.
 import json
 import unittest
 from test_regime_shadow_chart_browser import sync_playwright, CHROMIUM, ROOT, fixture
-from test_regime_staging import SETTINGS, HTML, test_owner
+from test_regime_staging import SETTINGS, HTML, _synthetic_owner
 from bxk_app.regime_staging import create_staging_runtime
 from starlette.requests import Request
 
@@ -13,7 +13,7 @@ from starlette.requests import Request
 @unittest.skipUnless(sync_playwright and CHROMIUM,"Opt-in Chromium test")
 class StagingBrowserTest(unittest.TestCase):
     def test_owner_panel_only_fetches_when_expanded_and_clears_on_close(self):
-        runtime=create_staging_runtime(SETTINGS,owner_dependency=test_owner)
+        runtime=create_staging_runtime(SETTINGS,owner_dependency=_synthetic_owner)
         req=Request({"type":"http","headers":[(b"x-test-owner",b"owner")]})
         html=runtime.dashboard_html(HTML.replace("<html>","<html><head><meta charset='utf-8'><link rel='icon' href='data:,'></head>"),req)
         report=fixture()
