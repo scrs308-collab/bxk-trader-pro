@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 PROJECT = "5a53cdde-cb92-4988-b22a-12d4023854fd"
 ENVIRONMENT = "90bed8e4-ad9c-4c35-8174-5b8242e13678"
 SERVICE = "e057221b-b547-410e-b4ff-09676e03568e"
-DB_HOST = "regime-preview-db.railway.internal"
+DB_HOST = "postgres.railway.internal"
 DB_NAME = "railway"
 
 
