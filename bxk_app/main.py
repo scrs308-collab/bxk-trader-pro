@@ -194,6 +194,24 @@ async def bxk_authentication_middleware(
 
 app.include_router(router)
 
+# Integrated regime preview is disabled unless explicitly enabled in staging.
+# No broker session or refresh worker is started by mounting this route.
+import os as _regime_os
+_regime_shadow_runtime = None
+if _regime_os.getenv("BXK_REGIME_SHADOW_ENABLED") == "true":
+    from bxk_app.authorization import require_owner as _regime_require_owner
+    from bxk_app.regime_staging import StagingShadowSettings, create_staging_runtime
+    _regime_settings = StagingShadowSettings.from_environment(
+        _regime_os.environ, auth_enabled=config.BXK_AUTH_ENABLED,
+        preview_mode=config.BXK_PREVIEW_MODE,
+        live_trading_enabled=config.BXK_LIVE_TRADING_ENABLED,
+    )
+    _regime_shadow_runtime = create_staging_runtime(
+        _regime_settings, owner_dependency=_regime_require_owner,
+    )
+    if _regime_shadow_runtime is not None:
+        app.include_router(_regime_shadow_runtime.router())
+
 app.mount(
     "/static",
     StaticFiles(directory="static"),
@@ -344,6 +362,8 @@ def home(
             links += '<a href="/workbench" style="color:#164986;background:#e6f2ff;border:1px solid #8db9ec;border-radius:10px;padding:12px 16px;font-weight:700;text-decoration:none">Trade Workbench · Preview</a>'
     html = html.replace("</header>", links + "</header>", 1)
     html = html.replace("</body>", '<script src="/static/messages-badge.js?v=1" defer></script></body>')
+    if _regime_shadow_runtime is not None:
+        html = _regime_shadow_runtime.dashboard_html(html, request)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
