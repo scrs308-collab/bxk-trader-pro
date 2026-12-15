@@ -1,0 +1,53 @@
+name: Regime shadow chart browser regression
+on:
+  push:
+    branches:
+      - feature/regime-v2-phase1
+    paths:
+      - '.github/workflows/regime-shadow-browser.yml'
+      - 'bxk_app/regime_*.py'
+      - 'static/regime-shadow-chart.js'
+      - 'docs/prototypes/regime-shadow-preview.html'
+      - 'tests/test_regime*.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-chart-tests:
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test-only browser
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Run research and chart tests
+        env:
+          PYTHONPATH: .
+          BXK_CHART_SCREENSHOT_DIR: ${{ runner.temp }}/regime-chart-screenshots
+        run: |
+          set -euo pipefail
+          export BXK_TEST_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          test -x "$BXK_TEST_CHROMIUM"
+          node --check static/regime-shadow-chart.js
+          python -m unittest discover -s tests -p 'test_regime*.py' -v
+      - name: Upload synthetic chart screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-regime-chart-screenshots
+          path: ${{ runner.temp }}/regime-chart-screenshots
+          if-no-files-found: ignore
+          retention-days: 3
