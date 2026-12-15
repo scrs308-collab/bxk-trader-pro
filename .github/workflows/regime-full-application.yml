@@ -1,0 +1,32 @@
+name: Regime full application offline regression
+on:
+  push:
+    branches:
+      - feature/regime-v2-phase1
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: regime-full-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-app:
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install repository-locked runtime and test dependencies
+        run: python -m pip install -r requirements.txt pytest httpx pytest-asyncio
+      - name: Full offline regression including actual main application
+        env:
+          PYTHONPATH: .
+          BXK_TEST_SDK: "1"
+          BXK_TEST_SDK_VERSION: "13.2.3"
+          BXK_TEST_FULL_APP: "1"
+        run: python -m pytest -q --tb=short
