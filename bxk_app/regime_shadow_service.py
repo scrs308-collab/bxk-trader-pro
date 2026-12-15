@@ -68,6 +68,24 @@ class CandleBatch:
     complete:bool
     # Must be explicitly granted by operator/provider contract; no inference.
     authorized:bool
+    # None = legacy cash history; a tuple opts into the separately verified
+    # technical-only SPX post-close profile (empty/incomplete fails closed).
+    technical_candles:tuple[Candle,...]|None=None
+
+
+def postclose_starts(windows, cutoff):
+    """Two observed full-session post-close bars, never guessed on half days."""
+    starts=[]
+    for w in windows:
+        end=utc(w.end)
+        if end >= cutoff:
+            continue
+        if end.astimezone(ET).hour != 16:
+            raise ValueError("POSTCLOSE_EARLY_SESSION_UNVERIFIED")
+        if end+2*FIVE > cutoff:
+            raise ValueError("POSTCLOSE_HISTORY_NOT_SETTLED")
+        starts.extend((end,end+FIVE))
+    return tuple(starts)
 
 
 def unavailable(reason,as_of):
@@ -137,7 +155,27 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
         s,v,v1=[data[(symbol,t)] for symbol in REQUIRED]
         bars.append(RegimeBar(t,t+FIVE,end,s.open,s.high,s.low,s.close,s.volume,v.close,v1.close,t,t,
                               t.astimezone(ET).date() in event_dates))
-    snapshots=replay(bars,config)
+    technical={}
+    technical_identity=[]
+    if batch.technical_candles is not None:
+        try:
+            required_post=set(postclose_starts(windows,cutoff))
+        except ValueError as exc:
+            return unavailable(str(exc),now)
+        technical_by_time={}
+        for c in batch.technical_candles:
+            t=utc(c.start)
+            if c.symbol != "SPX" or t not in required_post:
+                return unavailable("UNEXPECTED_TECHNICAL_CANDLE",now)
+            if t in technical_by_time and technical_by_time[t]!=c:
+                return unavailable("CONFLICTING_TECHNICAL_CANDLE",now)
+            technical_by_time[t]=c
+        if set(technical_by_time)!=required_post:
+            return unavailable("MISSING_POSTCLOSE_TECHNICAL_CANDLES",now)
+        for t,c in sorted(technical_by_time.items()):
+            technical.setdefault(t.astimezone(ET).date(),[]).append(c)
+            technical_identity.append([t.isoformat(),c.open,c.high,c.low,c.close,c.volume])
+    snapshots=replay(bars,config,technical_postclose=technical)
     # Identity covers ordered source values, configuration and source scope,
     # independent of repeated request timestamps.
     canonical=[]
@@ -145,9 +183,13 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
         for symbol in REQUIRED:
             c=data[(symbol,t)]
             canonical.append([symbol,t.isoformat(),c.open,c.high,c.low,c.close,c.volume])
-    fingerprint=digest([PROFILE,MODEL_VERSION,batch.provider,asdict(config),canonical,
+    calculation_version=MODEL_VERSION if batch.technical_candles is None else MODEL_VERSION+"_POSTCLOSE_TECHNICAL"
+    identity=[PROFILE,calculation_version,batch.provider,asdict(config),canonical,
                         sorted(str(d) for d in event_dates),
-                        [[utc(w.start).isoformat(),utc(w.end).isoformat()] for w in windows]])
+                        [[utc(w.start).isoformat(),utc(w.end).isoformat()] for w in windows]]
+    if batch.technical_candles is not None:
+        identity.append(technical_identity)
+    fingerprint=digest(identity)
     result=[]
     last_day=None
     so=None
@@ -168,7 +210,8 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
                        "remaining_lower":b.close-m.remaining_em if m.remaining_em is not None else None,
                        "put_screen":m.put_screen,"call_screen":m.call_screen}})
     final=result[-1]
-    return {"schema_version":"bxk-regime-shadow-1","model_version":PROFILE,"calculation_version":MODEL_VERSION,
+    return {"schema_version":"bxk-regime-shadow-1","model_version":PROFILE,"calculation_version":calculation_version,
+            "technical_history":"POSTCLOSE_SPX" if batch.technical_candles is not None else "CASH_ONLY",
             "observation_only":True,"entry_permission":"NOT_AUTHORIZED","status":final["regime"],
             "reason":final["reasons"],"score":final["score"],"snapshot_id":final["snapshot_id"],"dataset_id":fingerprint,
             "as_of":now.isoformat(),"captured_at":captured.isoformat(),"source":batch.provider,"symbol":"SPX",
