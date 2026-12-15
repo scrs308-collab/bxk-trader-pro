@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/regime-v2-phase1
+      - feature/regime-adx-atr-postclose
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   full-app:
-    if: github.ref == 'refs/heads/feature/regime-v2-phase1'
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
