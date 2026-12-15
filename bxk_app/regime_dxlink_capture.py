@@ -5,13 +5,13 @@ An authorized caller injects a fresh dedicated DXLinkStreamer context
 factory and verifies its exact subscription and returned event symbols.
 """
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from bxk_app.regime_dxlink_adapter import normalize_settled_candles
 from bxk_app.regime_shadow_service import (REQUIRED, FIVE, SessionWindow,
-                                           build_shadow_snapshot, unavailable, utc)
+                                           build_shadow_snapshot, postclose_starts, unavailable, utc)
 
 # IndexedEvent bit positions from dxFeed documentation.
 TX_PENDING = 0x01
@@ -57,7 +57,7 @@ class CandleSnapshotAssembler:
     without normalizing marker price/volume fields. Unknown flag bits or
     events preceding BEGIN fail closed. Data is never returned mid-transaction.
     """
-    def __init__(self, symbols, *, max_events=12000):
+    def __init__(self, symbols, *, max_events=12000, postclose=False):
         self.symbols = tuple(symbols)
         if (len(self.symbols) != len(REQUIRED)
                 or {s.canonical for s in self.symbols} != set(REQUIRED)
@@ -69,6 +69,16 @@ class CandleSnapshotAssembler:
         self.max_events = max_events
         self.event_count = 0
         self.series = {s.event_symbol: _Series() for s in self.symbols}
+        self.technical_symbol = None
+        if postclose:
+            spx = next(s for s in self.symbols if s.canonical == "SPX")
+            # Same verified base subscription; only remove the reviewed RTH
+            # attribute. Never guess a symbol or change the cash subscriptions.
+            if ("{" in spx.subscription or "}" in spx.subscription
+                    or spx.event_symbol != spx.subscription + "{=5m,tho=true}"):
+                raise ValueError("POSTCLOSE_SYMBOL_MAPPING_UNVERIFIED")
+            self.technical_symbol = spx.subscription + "{=5m}"
+            self.series[self.technical_symbol] = _Series()
         self.failed = False
 
     @property
@@ -121,15 +131,27 @@ class CandleSnapshotAssembler:
             low=getattr(event, "low", None), close=getattr(event, "close", None),
             volume=getattr(event, "volume", None))
 
-    def finish(self, capture_started_at, *, eligible_starts):
+    def finish(self, capture_started_at, *, eligible_starts, technical_starts=()):
         if not self.ready:
             raise CaptureRejected("PROVIDER_SNAPSHOT_INCOMPLETE")
         start_ms = {int(utc(t).timestamp() * 1000) for t in eligible_starts}
-        events = [event for series in self.series.values() for event in series.events.values()
-                  if event.time in start_ms]
-        return normalize_settled_candles(
+        events = [event for symbol, series in self.series.items() for event in series.events.values()
+                  if symbol != self.technical_symbol and event.time in start_ms]
+        batch = normalize_settled_candles(
             events, event_symbols={s.event_symbol: s.canonical for s in self.symbols},
             captured_at=capture_started_at, authorized=True, history_complete=True)
+        if self.technical_symbol is None:
+            return batch
+        tech_ms = {int(utc(t).timestamp()*1000) for t in technical_starts}
+        tech_events = [e for e in self.series[self.technical_symbol].events.values()
+                       if e.time in tech_ms]
+        # Keep the separate verified RTH OHLC untouched. Only the approved
+        # post-close samples can enter this secondary, technical-only batch.
+        tech_mapping = {s.event_symbol:s.canonical for s in self.symbols if s.canonical != "SPX"}
+        tech_mapping[self.technical_symbol] = "SPX"
+        tech = normalize_settled_candles(tech_events,event_symbols=tech_mapping,
+                    captured_at=capture_started_at,authorized=True,history_complete=True)
+        return replace(batch,technical_candles=tech.candles)
 
 
 def eligible_bar_starts(sessions, captured_at, *, close_delay_seconds=10):
@@ -148,7 +170,7 @@ def eligible_bar_starts(sessions, captured_at, *, close_delay_seconds=10):
 async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbols,
                                   sessions, permission_check, calendar_verified=False,
                                   event_dates=frozenset(), timeout_seconds=20,
-                                  max_events=12000, clock=lambda: datetime.now(timezone.utc)):
+                                  max_events=12000, postclose=False, clock=lambda: datetime.now(timezone.utc)):
     """Acquire one independent history snapshot and build observation-only JSON.
 
     permission_check is an async callback for the separately verified owner's
@@ -180,8 +202,12 @@ async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbol
         return unavailable("NO_CONFIRMED_CURRENT_SESSION_BAR", started)
     if not 0 < timeout_seconds <= 30:
         raise ValueError("Invalid capture timeout")
-    assembler = CandleSnapshotAssembler(symbols, max_events=max_events)
     try:
+        try:
+            technical_starts=postclose_starts(windows,started-timedelta(seconds=10)) if postclose else ()
+            assembler = CandleSnapshotAssembler(symbols, max_events=max_events,postclose=postclose)
+        except ValueError as exc:
+            return unavailable(str(exc) if str(exc).startswith("POSTCLOSE_") else "CANDLE_MAPPING_INVALID",started)
         async with asyncio.timeout(timeout_seconds):
             if await permission_check() is not True:
                 return unavailable("DATA_ENTITLEMENT_UNVERIFIED", utc(clock()))
@@ -189,9 +215,13 @@ async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbol
                 await streamer.subscribe_candle(
                     [s.subscription for s in assembler.symbols], "5m",
                     start_time=utc(windows[0].start), extended_trading_hours=False)
+                if postclose:
+                    spx=next(s for s in assembler.symbols if s.canonical=="SPX")
+                    await streamer.subscribe_candle([spx.subscription], "5m",
+                        start_time=technical_starts[0],extended_trading_hours=True)
                 while not assembler.ready:
                     assembler.accept(await streamer.get_event(candle_event_type))
-                batch = assembler.finish(started, eligible_starts=starts)
+                batch = assembler.finish(started, eligible_starts=starts,technical_starts=technical_starts)
             if await permission_check() is not True:
                 return unavailable("DATA_ENTITLEMENT_UNVERIFIED", utc(clock()))
         return build_shadow_snapshot(batch, windows, as_of=utc(clock()),
