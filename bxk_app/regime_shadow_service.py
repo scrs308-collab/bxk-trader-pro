@@ -7,7 +7,7 @@ from dataclasses import asdict,dataclass
 from datetime import datetime,timedelta,timezone
 from hashlib import sha256
 import json
-from math import isfinite
+from math import isfinite,sqrt
 
 from bxk_app.regime_engine import ET,replay
 from bxk_app.regime_models import MODEL_VERSION,RegimeBar,RegimeConfig
@@ -193,17 +193,52 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
     result=[]
     last_day=None
     so=None
+    opening_bar=reference_bar=None
+    ref_high=ref_low=None
     for b,s in zip(bars,snapshots,strict=True):
         day=b.start.astimezone(ET).date().isoformat()
         if last_day!=day:
             so=b.open;last_day=day
+            opening_bar=b
+            reference_bar=None
+            ref_high=ref_low=None
+        # Observation-only comparison: reproduce the second opening reset
+        # observed on the supplied TVC:SPX exports, never change model inputs.
+        # No future bar enters a historical cursor row.
+        if (b.start.astimezone(ET).hour,b.start.astimezone(ET).minute)==(9,35):
+            reference_bar=b
+            ref_high,ref_low=b.high,b.low
+        elif reference_bar is not None:
+            ref_high=max(ref_high,b.high)
+            ref_low=min(ref_low,b.low)
         m=s.metrics
+        ref_em=reference_bar.open*reference_bar.vix1d/100/sqrt(252) if reference_bar is not None else None
+        ref_used=max(abs(ref_high-reference_bar.open),abs(ref_low-reference_bar.open))/ref_em if ref_em is not None else None
+        lag_time=b.start-3*FIVE
+        # The strict live join requires an exact synchronized source candle
+        # for both ends; never pull the 15-minute comparison across sessions.
+        lag=data.get(("VIX1D",lag_time)) if lag_time>=opening_bar.start else None
+        diagnostics={
+            "fixed_open":{"bar_start":opening_bar.start.isoformat(),"price":opening_bar.open,
+                          "vix1d":opening_bar.vix1d,"vix1d_bar_start":opening_bar.vix1d_time.isoformat(),
+                          "expected_move":m.opening_em,"used":m.opening_em_used},
+            "chart_0935_comparison":None if reference_bar is None else {
+                "bar_start":reference_bar.start.isoformat(),"price":reference_bar.open,
+                "vix1d":reference_bar.vix1d,"vix1d_bar_start":reference_bar.vix1d_time.isoformat(),
+                "expected_move":ref_em,"used":ref_used},
+            "vix1d":{"bar_start":b.vix1d_time.isoformat(),"close":b.vix1d,
+                     "prior_bar_start":utc(lag.start).isoformat() if lag else None,
+                     "prior_close":lag.close if lag else None},
+            "vix":{"bar_start":b.vix_time.isoformat(),"close":b.vix},
+            "remaining":{"spx_close":b.close,"minutes":m.remaining_minutes,"session_close":b.session_close.isoformat()}
+        }
         result.append({"snapshot_id":digest([fingerprint,b.start.isoformat()]),
             "bar_start":b.start.isoformat(),"bar_end":b.end.isoformat(),"session_date":day,
             "ohlc":{"open":b.open,"high":b.high,"low":b.low,"close":b.close,"volume":b.volume},
             "source_times":{"vix":b.vix_time.isoformat(),"vix1d":b.vix1d_time.isoformat()},
             "score":s.score,"regime":s.regime,"reasons":s.reasons,"points":s.points,
             "confirmation":s.state.streak,"duration_minutes":s.state.duration_minutes,"metrics":asdict(m),
+            "parity_diagnostics":diagnostics,
             "overlays":{"mean":m.session_mean,"opening_upper":so+m.opening_em if m.opening_em is not None else None,
                        "opening_lower":so-m.opening_em if m.opening_em is not None else None,
                        "remaining_upper":b.close+m.remaining_em if m.remaining_em is not None else None,
