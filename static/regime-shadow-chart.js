@@ -154,7 +154,7 @@ class BXKRegimeShadowChart extends HTMLElement {
    this.$("confirm").textContent=r.confirmation+" / "+this.report.config.confirm_bars;this.$("bar").textContent=labelTime(r.bar_end);
    this.$("mode").textContent=this.mode==="history"?"HISTORICAL / OFFLINE":latest?"SHADOW · CURRENT SNAPSHOT":"SHADOW · HISTORICAL BAR";
    this.$("reason").textContent=r.reasons.map(x=>x.replaceAll("_"," ")).join(" · ")||"No model warning";
-   this.$("source").textContent=this.report.source+" · Captured "+labelTime(this.report.captured_at)+" · Fixed 09:30 anchor · "+this.report.model_version;
+   this.$("source").textContent=this.report.source+" · Captured "+labelTime(this.report.captured_at)+" · Fixed 09:30 anchor · "+(this.report.technical_history==="POSTCLOSE_SPX"?"Post-close ADX/ATR history · ":"")+this.report.model_version;
    this.$("metrics").replaceChildren(...metrics.map(([name,k])=>{const el=document.createElement("div"),a=document.createElement("small"),b=document.createElement("strong");el.className="metric";a.textContent=name;b.textContent=k==="vol_change_15m"?volText(r.metrics[k]):k==="opening_em_used"&&num(r.metrics[k])?fmt(r.metrics[k]*100,1)+"%":fmt(r.metrics[k]);el.append(a,b);return el;}));
    this.draw(visible);
  }
