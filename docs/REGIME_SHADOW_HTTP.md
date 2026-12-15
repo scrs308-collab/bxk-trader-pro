@@ -66,3 +66,17 @@ full app suite not exercised. First browser CI attempt failed before
 tests because ubuntu-latest resolved to Ubuntu 26.04 which the pinned
 Playwright release does not support; next workflow pins Ubuntu 24.04.
 Local Chromium download was blocked by network policy.
+
+## Verified browser CI result
+
+GitHub Actions run 49439620876, commit 85342371546f779a3a36567881367ef7af429889,
+completed successfully on Ubuntu 24.04. **63 tests passed, including all five
+actual Chromium browser interaction tests.** Desktop and mobile synthetic
+screenshots generated as artifact 16832762657; visually inspected at original
+resolution. No clipping or horizontal overflow observed. Wide expected-move
+bounds compress the deliberately narrow synthetic candles; the independent
+opening/remaining overlay toggles permit a closer price-focused view.
+The confirmation count can exceed the three-bar threshold (e.g., 26 / 3),
+which is a streak count rather than a percentage; a future display polish
+can label this more directly. No real market data, provider, account, order,
+production or full-app behavior was tested in this workflow.
