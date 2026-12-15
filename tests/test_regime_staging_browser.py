@@ -15,7 +15,7 @@ class StagingBrowserTest(unittest.TestCase):
     def test_owner_panel_only_fetches_when_expanded_and_clears_on_close(self):
         runtime=create_staging_runtime(SETTINGS,owner_dependency=test_owner)
         req=Request({"type":"http","headers":[(b"x-test-owner",b"owner")]})
-        html=runtime.dashboard_html(HTML.replace("<html>","<html><head><link rel='icon' href='data:,'></head>"),req)
+        html=runtime.dashboard_html(HTML.replace("<html>","<html><head><meta charset='utf-8'><link rel='icon' href='data:,'></head>"),req)
         report=fixture()
         requests=[]
         unexpected=[]
@@ -30,10 +30,10 @@ class StagingBrowserTest(unittest.TestCase):
                 def respond(route):
                     url=route.request.url
                     if url=="http://bxk-shadow.test/":
-                        route.fulfill(content_type="text/html",body=html)
+                        route.fulfill(content_type="text/html; charset=utf-8",body=html)
                     elif url in ["http://bxk-shadow.test/static/"+name for name in
                                  ("regime-shadow-chart.js","regime-shadow-host.js","regime-shadow-mount.js")]:
-                        route.fulfill(content_type="application/javascript",body=(ROOT/"static"/url.rsplit("/",1)[-1]).read_text())
+                        route.fulfill(content_type="application/javascript; charset=utf-8",body=(ROOT/"static"/url.rsplit("/",1)[-1]).read_text())
                     elif url=="http://bxk-shadow.test/api/regime-shadow/snapshot":
                         requests.append(route.request.method)
                         route.fulfill(content_type="application/json",body=json.dumps(report))
@@ -55,13 +55,13 @@ class StagingBrowserTest(unittest.TestCase):
                 panel.locator("summary").focus()
                 panel.locator("summary").press("Space")
                 page.wait_for_function("!document.getElementById('regime-shadow-panel').open", polling=100, timeout=5000)
-                page.wait_for_function("document.getElementById('regime-shadow-chart').shadowRoot.getElementById('score').textContent === '—'",polling=100,timeout=5000)
+                page.wait_for_function("document.getElementById('regime-shadow-chart').report === null && document.getElementById('regime-shadow-chart').shadowRoot.getElementById('score').textContent === '—'",polling=100,timeout=5000)
                 self.assertEqual(requests,["GET"])
                 panel.locator("summary").click(position={"x":20,"y":12})
                 chart.locator("#mode").filter(has_text="CURRENT SNAPSHOT").wait_for(timeout=5000)
                 panel.locator("summary").click(position={"x":20,"y":12})
                 page.wait_for_function("!document.getElementById('regime-shadow-panel').open", polling=100, timeout=5000)
-                page.wait_for_function("document.getElementById('regime-shadow-chart').shadowRoot.getElementById('score').textContent === '—'",polling=100,timeout=5000)
+                page.wait_for_function("document.getElementById('regime-shadow-chart').report === null && document.getElementById('regime-shadow-chart').shadowRoot.getElementById('score').textContent === '—'",polling=100,timeout=5000)
                 self.assertEqual(requests,["GET","GET"])
                 self.assertEqual(errors,[])
                 self.assertEqual(unexpected,[])
