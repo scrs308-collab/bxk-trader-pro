@@ -93,7 +93,7 @@ class StagingShadowRuntime:
         return html.replace("</main>","</main>"+PANEL,1).replace("</body>",SCRIPTS+"</body>",1)
 
     async def refresh_once(self, *, review, permission_check, streamer_factory,
-                           candle_event_type, symbols, event_dates=frozenset()):
+                           candle_event_type, symbols, event_dates=frozenset(),postclose=False):
         """Explicit internal refresh only; no HTTP trigger or scheduler."""
         now=utc(self.cache.clock())
         try:
@@ -106,7 +106,7 @@ class StagingShadowRuntime:
         return await self.worker.refresh(streamer_factory=streamer_factory,
                                          candle_event_type=candle_event_type,symbols=symbols,
                                          sessions=windows,permission_check=permission_check,
-                                         calendar_verified=True,event_dates=event_dates)
+                                         calendar_verified=True,event_dates=event_dates,postclose=postclose)
 
 
 def create_staging_runtime(settings, *, owner_dependency, clock=None):
