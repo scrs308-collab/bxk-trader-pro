@@ -80,3 +80,48 @@ staging credentials, database wiring, market data entitlement or performance.
 The dependency lock specifies tastytrade 13.2.3; earlier browser CI exercised
 13.0.0. The new full-app CI asserts the locked SDK model surface and executes
 the full offline pytest suite. Browser CI remains separate.
+
+## Owner sign-in and default launcher protection (next milestone)
+
+The preview sign-in is additionally gated by BXK_REGIME_SIGNIN_ENABLED=true,
+an exact HTTPS BXK_REGIME_PREVIEW_ORIGIN, and fixed Railway project,
+environment and service identities. The database must use its dedicated
+private hostname regime-preview-db.railway.internal and database railway,
+with no URL query overrides. Do not copy production credentials or data.
+The DB service name and database name are proposed; verify the actual template
+configuration before enabling anything. The standalone flags remain off in
+Railway pending provisioning and verification.
+
+The optional sign-in routes are GET/POST /login and POST /logout only. Login
+uses existing database password verification and revision-bound sessions;
+no CONFIG fallback, arbitrary user, or account creation via HTTP. The
+dedicated cookie remains Secure, HttpOnly, SameSite=Strict, host-only, with
+30-minute configured TTL. Origin checks apply to POST login/logout. The
+bounded per-process rate limit (five attempts per minute, all clients) is
+intended for one private staging replica; a distributed/public rollout
+requires a separate reviewed limiter. Logout clears the cookie; copied tokens
+remain valid until expiration or server-side session revision revocation.
+Do not expose to the public before verifying these limitations.
+
+An operator must explicitly run `python -m tools.regime_preview_bootstrap`
+in the verified dedicated staging service with sign-in disabled. It refuses
+other environments and noninteractive input, creates only users and
+user_subscriptions tables, refuses any existing identity, and prompts for a
+unique staging password. No production migrations or automatic startup
+bootstrap. The new database must be provisioned separately, and the owner UUID
+and independent session signing secret configured before bootstrap. Do not
+paste passwords into chat or commit secrets. No broker connection is involved.
+
+The normal Railway launcher now selects the dedicated preview only when the
+exact hosting IDs and explicit safe flags match. If any dedicated ID or flag
+is present but inconsistent, it raises before normal app launch or migrations.
+The regular Workbench and production launcher paths are preserved. Tests
+exercise those branches and the no-predeploy behavior. This addresses the
+deprecated custom config-file setting without replacing the default config
+for the main application. The separate service's explicit start command
+should still be retained and verified.
+
+New tests: test_regime_preview_signin.py, test_regime_runtime_guard.py,
+and extended test_regime_preview_database.py (actual DB password, signed
+cookie and revocation in fresh SQLite process). They do not provision or
+verify hosted PostgreSQL or real market-data access.
