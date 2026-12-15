@@ -1,4 +1,4 @@
-"""Opt-in actual tastytrade 13.0.0 Candle / method surface compatibility.
+"""Opt-in actual pinned tastytrade Candle / method surface compatibility.
 
 No Session created, no network. Required in isolated CI when BXK_TEST_SDK=1.
 """
@@ -16,7 +16,7 @@ class ActualSDKTest(unittest.TestCase):
     def test_real_candle_event_model_and_streamer_signature(self):
         from tastytrade import DXLinkStreamer
         from tastytrade.dxfeed import Candle
-        self.assertEqual(version("tastytrade"),"13.0.0")
+        self.assertEqual(version("tastytrade"),os.environ.get("BXK_TEST_SDK_VERSION","13.0.0"))
         params=inspect.signature(DXLinkStreamer.subscribe_candle).parameters
         self.assertTrue({"symbols","interval","start_time","extended_trading_hours"} <= set(params))
         self.assertIn("event_class",inspect.signature(DXLinkStreamer.get_event).parameters)
