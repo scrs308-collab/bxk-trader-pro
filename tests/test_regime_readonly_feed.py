@@ -77,7 +77,8 @@ class ReadOnlyFeedTest(unittest.IsolatedAsyncioTestCase):
                           ("BXK_REGIME_FEED_REFRESH_TOKEN","synthetic"),
                           ("BXK_REGIME_FEED_TRIAL_CAPTURES","4"),
                           ("BXK_REGIME_FEED_QUOTE_URL",URL),
-                          ("BXK_REGIME_FEED_QUOTE_EXPIRES_AT","2026-12-14T15:00:00+00:00")):
+                          ("BXK_REGIME_FEED_QUOTE_EXPIRES_AT","2026-12-14T15:00:00+00:00"),
+                          ("BXK_REGIME_FEED_POSTCLOSE_TECHNICAL","true")):
             with self.assertRaises(ValueError):
                 build_feed_runner({**env,key:value},db,clock=clock,streamer_type=object,candle_type=object)
         from uuid import UUID
@@ -86,6 +87,7 @@ class ReadOnlyFeedTest(unittest.IsolatedAsyncioTestCase):
         await runner(runtime)
         self.assertEqual(runtime.refresh_once.await_count,1)
         self.assertTrue(await runtime.refresh_once.call_args.kwargs["permission_check"]())
+        self.assertFalse(runtime.refresh_once.call_args.kwargs["postclose"])
         runtime.refresh_once=AsyncMock(return_value={"rows":[{}]})
         with patch("bxk_app.regime_readonly_feed.asyncio.sleep", new_callable=AsyncMock):
             await runner(runtime)
@@ -175,6 +177,13 @@ class RenewableFeedTest(unittest.IsolatedAsyncioTestCase):
         await runner(runtime)
         self.assertEqual(runtime.refresh_once.await_count,1)
         self.assertTrue(await runtime.refresh_once.call_args.kwargs["permission_check"]())
+        self.assertFalse(runtime.refresh_once.call_args.kwargs["postclose"])
+        corrected=build({**env,"BXK_REGIME_FEED_POSTCLOSE_TECHNICAL":"true"})
+        await corrected(runtime)
+        self.assertTrue(runtime.refresh_once.call_args.kwargs["postclose"])
+        with self.assertRaises(ValueError):build({**env,"BXK_REGIME_FEED_POSTCLOSE_TECHNICAL":"invalid"})
+        runtime.refresh_once.reset_mock()
+        await runner(runtime)
         self.assertEqual(client.calls,[])
         now[0]=datetime(2026,12,15,21,tzinfo=timezone.utc)
         self.assertFalse(await runtime.refresh_once.call_args.kwargs["permission_check"]())
