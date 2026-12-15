@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BXK Native Regime Chart Preview</title>
+<style>
+body{background:#0a121d;color:#eaf1f9;font:15px system-ui,sans-serif;margin:0}
+main{max-width:1200px;margin:auto;padding:24px}h1{font-size:24px;margin:0 0 14px}label{display:block;margin-bottom:16px;color:#a9bbcb}input{max-width:100%}
+@media(max-width:500px){main{padding:10px}}
+</style>
+<script defer src="../../static/regime-shadow-chart.js"></script>
+<main>
+<h1>BXK Trader Pro · Regime Chart Preview</h1>
+<label>Load offline shadow snapshot <input id="snapshot-file" type="file" accept="application/json,.json"></label>
+<bxk-regime-shadow-chart id="regime-preview"></bxk-regime-shadow-chart>
+</main>
+<script>
+let loadSequence=0;
+document.getElementById("snapshot-file").addEventListener("change",async e=>{
+  const chart=document.getElementById("regime-preview"), seq=++loadSequence;
+  try{
+    const file=e.target.files[0];
+    if(!file)return;
+    chart.clear("Loading offline snapshot…");
+    if(file.size>5000000)throw Error("Snapshot exceeds offline size limit");
+    const data=JSON.parse(await file.text());
+    if(seq===loadSequence)chart.setSnapshot(data,{mode:"history"});
+  }catch{if(seq===loadSequence)chart.clear("Unable to load snapshot.");}
+});
+</script>
+</html>
