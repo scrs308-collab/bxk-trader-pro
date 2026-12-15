@@ -97,6 +97,21 @@ class ChartBrowserTest(unittest.TestCase):
         self.assertIn("Dec 14", self.text("#bar"))
         self.assertEqual(self.text("#score"), str(self.report["score"])+"/100")
 
+    def test_parity_details_follow_selected_bar_and_clear(self):
+        self.assertTrue(self.load())
+        self.chart.locator("#parity summary").click()
+        self.assertIn("BXK official",self.text("#parity-open"))
+        self.assertIn("comparison only",self.text("#parity-ref"))
+        self.assertIn("15m prior",self.text("#parity-vol"))
+        self.assertIn("min to",self.text("#parity-remaining"))
+        self.chart.locator("#cursor").focus()
+        self.page.keyboard.press("Home")
+        self.assertIn("Not yet settled",self.text("#parity-ref"))
+        self.chart.locator("#latest").click()
+        self.assertIn("comparison only",self.text("#parity-ref"))
+        self.assertFalse(self.load(dict(self.report,entry_permission="APPROVED")))
+        self.assertFalse(self.chart.locator("#parity").is_visible())
+
     def test_zoom_and_overlay_change_rendered_pixels(self):
         self.assertTrue(self.load())
         canvas = self.chart.locator("canvas")
