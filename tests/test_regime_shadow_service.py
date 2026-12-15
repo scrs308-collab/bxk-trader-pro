@@ -89,6 +89,44 @@ class ShadowTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             SessionWindow(w.start, w.end + timedelta(minutes=5))
 
+    def test_postclose_changes_only_technical_history_and_identity(self):
+        from bxk_app.regime_metrics import atr_adx
+        from statistics import mean
+        extras=tuple(Candle("SPX",w.end+timedelta(minutes=5*i),6050+i,6051+i,6049+i,6050+i)
+                     for w in self.windows[:-1] for i in range(2))
+        baseline=self.build()
+        result=self.build(replace(self.batch,technical_candles=extras))
+        self.assertEqual(result["technical_history"],"POSTCLOSE_SPX")
+        self.assertNotEqual(result["dataset_id"],baseline["dataset_id"])
+        self.assertEqual(len(result["rows"]),len(baseline["rows"]))
+        all_spx=sorted([c for c in self.batch.candles if c.symbol=="SPX"]+list(extras),key=lambda c:c.start)
+        atr,adx=atr_adx(all_spx,14,14)
+        by_time={c.start:i for i,c in enumerate(all_spx)}
+        for a,b in zip(result["rows"],baseline["rows"],strict=True):
+            for key in ("bar_start","bar_end","ohlc","source_times","overlays"):
+                self.assertEqual(a[key],b[key])
+            for key in ("rv","ivrv","opening_em","opening_em_used","session_mean","vol_change_15m","remaining_em","remaining_minutes"):
+                self.assertEqual(a["metrics"][key],b["metrics"][key])
+            i=by_time[datetime.fromisoformat(a["bar_start"])]
+            self.assertEqual(a["metrics"]["adx"],adx[i])
+            self.assertEqual(a["metrics"]["atr"],atr[i])
+            if i>=32:
+                self.assertAlmostEqual(a["metrics"]["atr_ratio"],atr[i]/mean(atr[i-19:i+1]))
+        self.assertNotEqual(result["rows"][-1]["metrics"]["adx"],baseline["rows"][-1]["metrics"]["adx"])
+        self.assertEqual(result["entry_permission"],"NOT_AUTHORIZED")
+        self.assertTrue(result["observation_only"])
+
+    def test_postclose_missing_conflicting_or_outside_window_fails_closed(self):
+        extras=tuple(Candle("SPX",w.end+timedelta(minutes=5*i),6000,6001,5999,6000)
+                     for w in self.windows[:-1] for i in range(2))
+        for samples,reason in ((extras[:-1],"MISSING_POSTCLOSE_TECHNICAL_CANDLES"),
+                               (extras+(replace(extras[0],close=6000.5),),"CONFLICTING_TECHNICAL_CANDLE"),
+                               (extras+(replace(extras[0],start=self.windows[-1].end),),"UNEXPECTED_TECHNICAL_CANDLE")):
+            r=self.build(replace(self.batch,technical_candles=samples))
+            self.assertEqual(r["reason"],reason)
+            self.assertEqual(r["rows"],[])
+            self.assertIsNone(r["score"])
+
 
 class AdapterTest(unittest.TestCase):
     def setUp(self):
