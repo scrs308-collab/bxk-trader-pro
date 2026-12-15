@@ -46,7 +46,16 @@ def verify(token):
 feed_runner = None
 if enabled and settings.allowed and signin is not None and os.environ.get("BXK_REGIME_FEED_ENABLED") == "true":
     from bxk_app.regime_readonly_feed import build_feed_runner
-    feed_runner = build_feed_runner(os.environ, config.DATABASE_URL)
+    try:
+        feed_runner = build_feed_runner(os.environ, config.DATABASE_URL)
+    except (ValueError, TypeError, KeyError, OverflowError):
+        # Invalid or expired trial config keeps authenticated preview healthy,
+        # with an unavailable snapshot. Never log credentials/config.
+        from bxk_app.regime_shadow_service import unavailable, utc
+        async def invalid_trial(runtime):
+            runtime.cache.publish(runtime.cache.owner_user_id,
+                unavailable("TRIAL_CONFIGURATION_INVALID_OR_EXPIRED", utc(runtime.cache.clock())))
+        feed_runner = invalid_trial
 
 app = create_preview_app(settings=settings, standalone_enabled=enabled,
                          session_verifier=verify, signin=signin, feed_runner=feed_runner)

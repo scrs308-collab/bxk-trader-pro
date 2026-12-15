@@ -5,6 +5,7 @@ No Session created, no network. Required in isolated CI when BXK_TEST_SDK=1.
 import inspect
 import os
 import unittest
+from datetime import datetime, timezone, timedelta
 from importlib.metadata import version
 
 from bxk_app.regime_dxlink_capture import CandleSnapshotAssembler, SNAPSHOT_BEGIN, SNAPSHOT_END
@@ -20,12 +21,17 @@ class ActualSDKTest(unittest.TestCase):
         params=inspect.signature(DXLinkStreamer.subscribe_candle).parameters
         self.assertTrue({"symbols","interval","start_time","extended_trading_hours"} <= set(params))
         self.assertIn("event_class",inspect.signature(DXLinkStreamer.get_event).parameters)
-        from bxk_app.regime_readonly_feed import QuoteOnlySession
+        from bxk_app.regime_readonly_feed import QuoteOnlySession, TemporaryQuoteSession, REVIEWED_QUOTE_URL
         quote_only = QuoteOnlySession(secret="synthetic", refresh="synthetic",
                                       quote_url="wss://example.invalid/realtime", client_factory=object)
         streamer = DXLinkStreamer(quote_only)
         self.assertIs(streamer.session, quote_only)
         self.assertFalse(hasattr(quote_only, "_post"))
+        now=datetime(2026,12,14,15,tzinfo=timezone.utc)
+        temporary=TemporaryQuoteSession(token="synthetic",quote_url=REVIEWED_QUOTE_URL,
+            issued_at=now-timedelta(hours=1),expires_at=now+timedelta(hours=1),clock=lambda:now)
+        self.assertIs(DXLinkStreamer(temporary).session,temporary)
+        self.assertFalse(hasattr(temporary,"_post"))
         a=CandleSnapshotAssembler(SYMBOLS)
         for s,price in zip(SYMBOLS,(6000,17,12),strict=True):
             stamp=int(STARTS[-1].timestamp()*1000)

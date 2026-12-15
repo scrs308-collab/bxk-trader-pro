@@ -1,7 +1,10 @@
 """Synthetic provider calls; no broker session or outbound network."""
 import json
 import unittest
-from bxk_app.regime_readonly_feed import QuoteOnlySession, build_feed_runner, BASE
+from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from bxk_app.regime_readonly_feed import QuoteOnlySession, TemporaryQuoteSession, build_feed_runner, BASE, REVIEWED_QUOTE_URL
 from bxk_app.regime_preview_boundary import PROJECT, ENVIRONMENT, SERVICE
 
 URL="wss://example.invalid/realtime"
@@ -58,10 +61,46 @@ class ReadOnlyFeedTest(unittest.IsolatedAsyncioTestCase):
                    BXK_REGIME_FEED_REVIEWED_AT="2026-12-14T14:00:00+00:00",
                    BXK_REGIME_FEED_PERIOD_SECONDS="45",
                    BXK_REGIME_FEED_SYMBOLS_JSON=json.dumps([{"canonical":s,"subscription":s,"event_symbol":s+"{=5m,tho=true}"} for s in ("SPX","VIX","VIX1D")]),
-                   BXK_REGIME_FEED_CLIENT_SECRET="synthetic",BXK_REGIME_FEED_REFRESH_TOKEN="synthetic",
-                   BXK_REGIME_FEED_QUOTE_URL=URL)
+                   BXK_REGIME_FEED_QUOTE_TOKEN="synthetic",
+                   BXK_REGIME_FEED_QUOTE_ISSUED_AT="2026-12-14T13:00:00+00:00",
+                   BXK_REGIME_FEED_QUOTE_EXPIRES_AT="2026-12-15T13:00:00+00:00",
+                   BXK_REGIME_FEED_TRIAL_ONLY="true", BXK_REGIME_FEED_TRIAL_CAPTURES="2",
+                   BXK_REGIME_FEED_QUOTE_URL=REVIEWED_QUOTE_URL)
+        clock=lambda: datetime(2026,12,14,15,tzinfo=timezone.utc)
         client=Client()
-        runner=build_feed_runner(env,db,client_factory=client,streamer_type=object,candle_type=object)
+        runner=build_feed_runner(env,db,clock=clock,client_factory=client,streamer_type=object,candle_type=object)
         self.assertTrue(callable(runner));self.assertEqual(client.calls,[])
         for key in ("RAILWAY_PROJECT_ID","BXK_LIVE_TRADING_ENABLED","BXK_REGIME_FEED_READ_GRANT_VERIFIED"):
-            with self.assertRaises(ValueError):build_feed_runner({**env,key:"wrong"},db,client_factory=client,streamer_type=object,candle_type=object)
+            with self.assertRaises(ValueError):build_feed_runner({**env,key:"wrong"},db,clock=clock,client_factory=client,streamer_type=object,candle_type=object)
+
+        for key,value in (("BXK_REGIME_FEED_CLIENT_SECRET","synthetic"),
+                          ("BXK_REGIME_FEED_REFRESH_TOKEN","synthetic"),
+                          ("BXK_REGIME_FEED_TRIAL_CAPTURES","4"),
+                          ("BXK_REGIME_FEED_QUOTE_URL",URL),
+                          ("BXK_REGIME_FEED_QUOTE_EXPIRES_AT","2026-12-14T15:00:00+00:00")):
+            with self.assertRaises(ValueError):
+                build_feed_runner({**env,key:value},db,clock=clock,streamer_type=object,candle_type=object)
+        from uuid import UUID
+        runtime=SimpleNamespace(cache=SimpleNamespace(owner_user_id=UUID(env["BXK_REGIME_SHADOW_OWNER_UUID"])),
+                                refresh_once=AsyncMock(return_value={"rows":[]}))
+        await runner(runtime)
+        self.assertEqual(runtime.refresh_once.await_count,1)
+        self.assertTrue(await runtime.refresh_once.call_args.kwargs["permission_check"]())
+        runtime.refresh_once=AsyncMock(return_value={"rows":[{}]})
+        with patch("bxk_app.regime_readonly_feed.asyncio.sleep", new_callable=AsyncMock):
+            await runner(runtime)
+        self.assertEqual(runtime.refresh_once.await_count,2)
+        self.assertEqual(client.calls,[])
+
+
+    async def test_temporary_quote_token_only_and_expires(self):
+        issued=datetime(2026,12,14,13,tzinfo=timezone.utc)
+        now=[issued+timedelta(hours=1)]
+        s=TemporaryQuoteSession(token="synthetic", quote_url=REVIEWED_QUOTE_URL,
+            issued_at=issued, expires_at=issued+timedelta(hours=24),clock=lambda:now[0])
+        self.assertEqual(await s._get("/api-quote-tokens"),
+                         {"token":"synthetic","dxlink-url":REVIEWED_QUOTE_URL})
+        self.assertFalse(hasattr(s,"_post"))
+        with self.assertRaises(PermissionError): await s._get("/accounts")
+        now[0]=issued+timedelta(hours=24)-timedelta(seconds=30)
+        with self.assertRaises(PermissionError): await s._get("/api-quote-tokens")
