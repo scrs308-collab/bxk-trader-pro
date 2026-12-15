@@ -1,0 +1,64 @@
+"""Real browser of server-composed owner panel using synthetic intercepted API.
+
+No production dashboard, credentials, external network or order submission.
+"""
+import json
+import unittest
+from test_regime_shadow_chart_browser import sync_playwright, CHROMIUM, ROOT, fixture
+from test_regime_staging import SETTINGS, HTML, test_owner
+from bxk_app.regime_staging import create_staging_runtime
+from starlette.requests import Request
+
+
+@unittest.skipUnless(sync_playwright and CHROMIUM,"Opt-in Chromium test")
+class StagingBrowserTest(unittest.TestCase):
+    def test_owner_panel_only_fetches_when_expanded_and_clears_on_close(self):
+        runtime=create_staging_runtime(SETTINGS,owner_dependency=test_owner)
+        req=Request({"type":"http","headers":[(b"x-test-owner",b"owner")]})
+        html=runtime.dashboard_html(HTML.replace("<html>","<html><head><link rel='icon' href='data:,'></head>"),req)
+        report=fixture()
+        requests=[]
+        unexpected=[]
+        with sync_playwright() as p:
+            browser=p.chromium.launch(executable_path=CHROMIUM,headless=True,args=["--no-sandbox"])
+            try:
+                page=browser.new_page()
+                errors=[]
+                page.on("pageerror",lambda e:errors.append(str(e)))
+                page.add_init_script("Date.now=()=>Date.parse("+json.dumps(report["as_of"])+")")
+
+                def respond(route):
+                    url=route.request.url
+                    if url=="http://bxk-shadow.test/":
+                        route.fulfill(content_type="text/html",body=html)
+                    elif url in ["http://bxk-shadow.test/static/"+name for name in
+                                 ("regime-shadow-chart.js","regime-shadow-host.js","regime-shadow-mount.js")]:
+                        route.fulfill(content_type="application/javascript",body=(ROOT/"static"/url.rsplit("/",1)[-1]).read_text())
+                    elif url=="http://bxk-shadow.test/api/regime-shadow/snapshot":
+                        requests.append(route.request.method)
+                        route.fulfill(content_type="application/json",body=json.dumps(report))
+                    else:
+                        unexpected.append(url)
+                        route.abort()
+                page.route("**/*",respond)
+                page.goto("http://bxk-shadow.test/")
+                page.wait_for_function("typeof document.getElementById('regime-shadow-chart').setSnapshot === 'function'")
+                panel=page.locator("#regime-shadow-panel")
+                chart=page.locator("#regime-shadow-chart")
+                self.assertEqual(requests,[])
+                panel.locator("summary").click()
+                chart.locator("#mode").filter(has_text="CURRENT SNAPSHOT").wait_for()
+                self.assertEqual(requests,["GET"])
+                self.assertEqual(chart.locator("#score").inner_text(),str(report["score"])+"/100")
+                self.assertEqual(page.locator("#trade-control").inner_text(),"Legacy control")
+                panel.locator("summary").click()
+                page.wait_for_function("document.getElementById('regime-shadow-chart').shadowRoot.getElementById('score').textContent === '—'")
+                self.assertEqual(requests,["GET"])
+                self.assertEqual(errors,[])
+                self.assertEqual(unexpected,[])
+            finally:
+                browser.close()
+
+
+if __name__=="__main__":
+    unittest.main()
