@@ -82,10 +82,12 @@ class PreviewSigninTest(unittest.TestCase):
     def test_exact_hosted_boundary(self):
         env={"RAILWAY_PROJECT_ID":PROJECT,"RAILWAY_ENVIRONMENT_ID":ENVIRONMENT,
              "RAILWAY_SERVICE_ID":SERVICE,"RAILWAY_ENVIRONMENT_NAME":"staging"}
+        self.assertEqual(DB_HOST, "postgres.railway.internal")
         url=f"postgresql://stage:synthetic@{DB_HOST}:5432/railway"
         self.assertTrue(hosted_boundary(env,url))
         for key in env:
             self.assertFalse(hosted_boundary({**env,key:"wrong"},url))
         for bad in ("sqlite:///test",url.replace(DB_HOST,"production.railway.internal"),
+                    url.replace(DB_HOST,"regime-preview-db.railway.internal"),
                     url.replace("/railway","/production"),url+"?host=other",url.replace(":5432",":5433")):
             self.assertFalse(hosted_boundary(env,bad))
