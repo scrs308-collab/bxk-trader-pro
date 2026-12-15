@@ -12,10 +12,17 @@ const overlays = [
  ["put_screen","Put screen","#54ccaa",[5,3],"screens"],
  ["call_screen","Call screen","#fa8791",[5,3],"screens"]
 ];
-const metrics = [["IV / RV","ivrv"],["VIX1D / VIX","vix_ratio"],["ADX","adx"],["ATR ratio","atr_ratio"],["Opening EM used","opening_em_used"],["Remaining EM","remaining_em"]];
+const metrics = [["IV / RV","ivrv"],["VIX1D / VIX","vix_ratio"],["VIX1D 15m","vol_change_15m"],["ADX","adx"],["ATR ratio","atr_ratio"],["Opening EM used","opening_em_used"],["Remaining EM","remaining_em"]];
 const num = v => typeof v === "number" && Number.isFinite(v);
 const scoreOk = v => v === null || (Number.isInteger(v) && v >= 0 && v <= 100);
 const fmt = (v,p=2) => num(v) ? v.toFixed(p) : "—";
+const volText = v => !num(v) ? "—" : (v>3?"RISING ":v< -3?"FALLING ":"STABLE ")+(v>0?"+":"")+fmt(v,2)+"%";
+function priceBounds(rows,lines,focus){
+ const candles=rows.flatMap(r=>[r.ohlc.high,r.ohlc.low]);
+ const vals=focus?candles:[...candles,...rows.flatMap(r=>lines.map(([k])=>r.overlays[k])).filter(num)];
+ const low=Math.min(...vals),high=Math.max(...vals),pad=Math.max((high-low)*.08,.5);
+ return {low,high,pad};
+}
 const stamp = v => typeof v === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(v) ? Date.parse(v) : NaN;
 const dateFmt = new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit"});
 const clockFmt = new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit"});
@@ -72,16 +79,17 @@ class BXKRegimeShadowChart extends HTMLElement {
    this.shadowRoot.innerHTML=`<style>${css}</style><section class="panel" aria-label="SPX observation-only regime chart">
    <header><div><h2>SPX Regime</h2><p>5-minute candles · 0DTE proxy</p></div><span class="tag">Observation only</span></header>
    <div class="summary" aria-live="polite"><div><small>Regime score</small><strong id="score" class="score">—</strong></div><div><small>Market regime</small><strong id="status" class="status">WAIT / NO DATA</strong></div><div><small>Confirmation</small><strong id="confirm">—</strong></div><div><small>Closed bar (ET)</small><strong id="bar">—</strong></div></div>
-   <div class="controls"><label>Session <select id="session" disabled></select></label><label class="cursor">Through <input id="cursor" type="range" min="0" max="0" value="0" disabled></label><button id="latest" disabled>Latest</button><label>Zoom <select id="zoom"><option value="78">Full session</option><option value="24">2 hours</option><option value="12">1 hour</option></select></label></div>
+   <div class="controls"><label>Session <select id="session" disabled></select></label><label class="cursor">Through <input id="cursor" type="range" min="0" max="0" value="0" disabled></label><button id="latest" disabled>Latest</button><label>Zoom <select id="zoom"><option value="78">Full session</option><option value="24">2 hours</option><option value="12">1 hour</option></select></label><label>Scale <select id="price-scale"><option value="candles">Candle focus</option><option value="all">All overlays</option></select></label></div>
    <div class="chart"><canvas id="canvas" role="img" aria-label="SPX five-minute candlesticks and regime bands"></canvas></div>
    <div class="legend"><label><input type="checkbox" data-overlay="mean" checked><span style="color:#f2c96d">Session mean</span></label><label><input type="checkbox" data-overlay="opening" checked><span style="color:#7aabf2">Opening EM</span></label><label><input type="checkbox" data-overlay="remaining" checked><span style="color:#aa91f3">Remaining EM</span></label><label><input type="checkbox" data-overlay="screens"><span style="color:#54ccaa">Strike screens</span></label></div>
-   <div class="metrics" id="metrics"></div><div class="foot"><div id="mode">No data</div><div id="reason" role="status">Waiting for shadow snapshot.</div><p id="source"></p><p>Regime and strike screens are research only; not trade approval or executable option strikes.</p></div></section>`;
+   <p id="scale-note" style="padding:0 16px 4px;font-size:12px"></p><div class="metrics" id="metrics"></div><div class="foot"><div id="mode">No data</div><div id="reason" role="status">Waiting for shadow snapshot.</div><p id="source"></p><p>Regime and strike screens are research only; not trade approval or executable option strikes.</p></div></section>`;
    this.$=id=>this.shadowRoot.getElementById(id);
    this.report=null;this.clock=null;this.mode="history";this.rows=[];this.lastAsOf=-Infinity;this.follow=true;
    this.$("session").addEventListener("change",()=>{this.follow=false;this.pick();});
    this.$("cursor").addEventListener("input",()=>{this.follow=false;this.render();});
    this.$("latest").addEventListener("click",()=>{this.follow=true;if(this.report?.rows.length){this.$("session").value=this.report.rows.at(-1).session_date;this.pick();}});
    this.$("zoom").addEventListener("change",()=>this.render());
+   this.$("price-scale").addEventListener("change",()=>this.render());
    this.shadowRoot.querySelectorAll("[data-overlay]").forEach(x=>x.addEventListener("change",()=>this.render()));
  }
  connectedCallback(){this.observer=new ResizeObserver(()=>this.render());this.observer.observe(this.$("canvas"));this.timer=setInterval(()=>this.checkFresh(),1000);this.render();}
@@ -147,25 +155,31 @@ class BXKRegimeShadowChart extends HTMLElement {
    this.$("mode").textContent=this.mode==="history"?"HISTORICAL / OFFLINE":latest?"SHADOW · CURRENT SNAPSHOT":"SHADOW · HISTORICAL BAR";
    this.$("reason").textContent=r.reasons.map(x=>x.replaceAll("_"," ")).join(" · ")||"No model warning";
    this.$("source").textContent=this.report.source+" · Captured "+labelTime(this.report.captured_at)+" · Fixed 09:30 anchor · "+this.report.model_version;
-   this.$("metrics").replaceChildren(...metrics.map(([name,k])=>{const el=document.createElement("div"),a=document.createElement("small"),b=document.createElement("strong");el.className="metric";a.textContent=name;b.textContent=k==="opening_em_used"&&num(r.metrics[k])?fmt(r.metrics[k]*100,1)+"%":fmt(r.metrics[k]);el.append(a,b);return el;}));
+   this.$("metrics").replaceChildren(...metrics.map(([name,k])=>{const el=document.createElement("div"),a=document.createElement("small"),b=document.createElement("strong");el.className="metric";a.textContent=name;b.textContent=k==="vol_change_15m"?volText(r.metrics[k]):k==="opening_em_used"&&num(r.metrics[k])?fmt(r.metrics[k]*100,1)+"%":fmt(r.metrics[k]);el.append(a,b);return el;}));
    this.draw(visible);
  }
  draw(rows){
    const c=this.$("canvas"),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const dpr=window.devicePixelRatio||1;c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);
    const ctx=c.getContext("2d");ctx.scale(dpr,dpr);ctx.fillStyle="#0b1520";ctx.fillRect(0,0,w,h);ctx.font="12px system-ui";
-   if(!rows.length){ctx.fillStyle="#a9bbcb";ctx.textAlign="center";ctx.fillText("Waiting for valid shadow data",w/2,h/2);return;}
+   if(!rows.length){this.$("scale-note").textContent="";ctx.fillStyle="#a9bbcb";ctx.textAlign="center";ctx.fillText("Waiting for valid shadow data",w/2,h/2);return;}
    const active=new Set([...this.shadowRoot.querySelectorAll("[data-overlay]:checked")].map(e=>e.dataset.overlay));
-   const lines=overlays.filter(x=>active.has(x[4])), vals=rows.flatMap(r=>[r.ohlc.high,r.ohlc.low,...lines.map(([k])=>r.overlays[k])]).filter(num);
-   const low=Math.min(...vals),high=Math.max(...vals),pad=Math.max((high-low)*.08,.5),l=12,right=w-66,top=12,bottom=h-30,step=(right-l)/rows.length;
+   const lines=overlays.filter(x=>active.has(x[4])), focus=this.$("price-scale").value==="candles";
+   const {low,high,pad}=priceBounds(rows,lines,focus);
+   const clipped=focus&&lines.some(([k])=>rows.some(r=>num(r.overlays[k])&&(r.overlays[k]<low-pad||r.overlays[k]>high+pad)));
+   this.$("scale-note").textContent=clipped?"Some enabled overlays are outside this price scale. Select All overlays to see them.":"";
+   const l=12,right=w-66,top=12,bottom=h-30,step=(right-l)/rows.length;
    if(step<=0)return;
    const y=v=>top+(high+pad-v)/(high-low+2*pad)*(bottom-top),x=i=>l+step*(i+.5);
    rows.forEach((r,i)=>{ctx.globalAlpha=.12;ctx.fillStyle=colors[r.regime];ctx.fillRect(l+i*step,top,step+.2,bottom-top);ctx.globalAlpha=1;ctx.fillStyle=colors[r.regime];ctx.fillRect(l+i*step,top,step,3);});
    ctx.font="11px system-ui";ctx.textAlign="left";for(let i=0;i<5;i++){const v=low-pad+(high-low+2*pad)*i/4;ctx.strokeStyle="#293b4b";ctx.beginPath();ctx.moveTo(l,y(v));ctx.lineTo(right,y(v));ctx.stroke();ctx.fillStyle="#a9bbcb";ctx.fillText(v.toFixed(1),right+4,y(v)+3);}
-   for(const [key,,color,dash] of lines){ctx.strokeStyle=color;ctx.setLineDash(dash);ctx.lineWidth=1.3;ctx.beginPath();let previous=false;rows.forEach((r,i)=>{const v=r.overlays[key];if(!num(v)){previous=false;return;}if(previous)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));previous=true;});ctx.stroke();}ctx.setLineDash([]);ctx.lineWidth=1;
+   ctx.save();ctx.beginPath();ctx.rect(l,top,right-l,bottom-top);ctx.clip();
+   for(const [key,,color,dash] of lines){ctx.strokeStyle=color;ctx.setLineDash(dash);ctx.lineWidth=1.3;ctx.beginPath();let previous=false;rows.forEach((r,i)=>{const v=r.overlays[key];if(!num(v)){previous=false;return;}if(previous)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));previous=true;});ctx.stroke();}ctx.setLineDash([]);ctx.lineWidth=1;ctx.restore();
    rows.forEach((r,i)=>{const o=r.ohlc,color=o.close>=o.open?"#4bd4a0":"#fa8791";ctx.strokeStyle=ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(x(i),y(o.high));ctx.lineTo(x(i),y(o.low));ctx.stroke();const bw=Math.max(1,Math.min(12,step*.64));ctx.fillRect(x(i)-bw/2,Math.min(y(o.open),y(o.close)),bw,Math.max(1,Math.abs(y(o.open)-y(o.close))));});
    ctx.fillStyle="#a9bbcb";ctx.textAlign="center";const labels=w<410?[0,rows.length-1]:[0,Math.floor((rows.length-1)/2),rows.length-1];for(const i of new Set(labels))ctx.fillText(clockFmt.format(stamp(rows[i].bar_start)),Math.max(35,Math.min(right-25,x(i))),h-8);
  }
 }
 BXKRegimeShadowChart.validateSnapshot = validate;
+BXKRegimeShadowChart.priceBounds = priceBounds;
+BXKRegimeShadowChart.volText = volText;
 if(!customElements.get("bxk-regime-shadow-chart"))customElements.define("bxk-regime-shadow-chart",BXKRegimeShadowChart);
 })();

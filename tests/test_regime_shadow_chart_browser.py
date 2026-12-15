@@ -100,6 +100,12 @@ class ChartBrowserTest(unittest.TestCase):
     def test_zoom_and_overlay_change_rendered_pixels(self):
         self.assertTrue(self.load())
         canvas = self.chart.locator("canvas")
+        self.assertIn("outside this price scale",self.text("#scale-note"))
+        self.assertIn("STABLE",self.text("#metrics"))
+        focused=canvas.evaluate("c=>c.toDataURL()")
+        self.chart.locator("#price-scale").select_option("all")
+        self.assertNotEqual(focused,canvas.evaluate("c=>c.toDataURL()"))
+        self.assertEqual(self.text("#scale-note"),"")
         before = canvas.evaluate("c=>c.toDataURL()")
         self.chart.locator("[data-overlay=screens]").check()
         self.assertNotEqual(before, canvas.evaluate("c=>c.toDataURL()"))

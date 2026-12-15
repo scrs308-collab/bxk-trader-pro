@@ -41,6 +41,10 @@ class ChartParityTests(unittest.TestCase):
         self.assertEqual(r[79]["anchor"],7000.4)
         self.assertAlmostEqual(r[79]["mean"],7000.4)
         self.assertEqual(r[80]["anchor"],7000.4)
+        self.assertEqual(r[78]["technical_history_bars"],81)
+        self.assertEqual(r[79]["bar_end"],"2026-12-08T14:40:00+00:00")
+        self.assertIn("adx",r[79]["metrics"])
+        self.assertEqual(r[79]["metrics"]["opening_em"],r[79]["opening_em"])
         self.assertTrue(all(x["observation_only"] for x in r))
 
     def test_post_session_candle_affects_technical_history_only(self):

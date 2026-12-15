@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from bxk_app.regime_readonly_feed import QuoteOnlySession, TemporaryQuoteSession, build_feed_runner, BASE, REVIEWED_QUOTE_URL
+from bxk_app.regime_readonly_feed import QuoteOnlySession, TemporaryQuoteSession, RenewableQuoteSession, build_feed_runner, BASE, REVIEWED_QUOTE_URL
 from bxk_app.regime_preview_boundary import PROJECT, ENVIRONMENT, SERVICE
 
 URL="wss://example.invalid/realtime"
@@ -104,3 +104,80 @@ class ReadOnlyFeedTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError): await s._get("/accounts")
         now[0]=issued+timedelta(hours=24)-timedelta(seconds=30)
         with self.assertRaises(PermissionError): await s._get("/api-quote-tokens")
+
+
+class RenewableClient(Client):
+    def __init__(self, now, **kwargs):
+        super().__init__(url=REVIEWED_QUOTE_URL, **kwargs)
+        self.now=now
+
+    async def get(self,url,**kw):
+        self.calls.append(("GET",url,kw))
+        return Reply({"data":{"token":"synthetic-quote","level":self.level,
+            "dxlink-url":self.url,"issued-at":self.now[0].isoformat(),
+            "expires-at":(self.now[0]+timedelta(hours=24)).isoformat()}})
+
+
+class RenewableFeedTest(unittest.IsolatedAsyncioTestCase):
+    async def test_renewal_cache_and_expiry(self):
+        now=[datetime(2026,12,15,15,tzinfo=timezone.utc)]
+        client=RenewableClient(now)
+        session=RenewableQuoteSession(secret="synthetic",refresh="synthetic",
+            quote_url=REVIEWED_QUOTE_URL,clock=lambda:now[0],client_factory=client)
+        with self.assertRaises(PermissionError): await session._get("/accounts")
+        self.assertEqual(client.calls,[])
+        for _ in range(2):
+            self.assertEqual((await session._get("/api-quote-tokens"))["token"],"synthetic-quote")
+        self.assertEqual(len(client.calls),2)
+        now[0]+=timedelta(hours=23,minutes=56)
+        await session._get("/api-quote-tokens")
+        self.assertEqual(len(client.calls),4)
+        self.assertFalse(hasattr(session,"_post"))
+
+    async def test_invalid_scope_and_expired_return_fail_closed(self):
+        now=[datetime(2026,12,15,15,tzinfo=timezone.utc)]
+        for bad in (RenewableClient(now,token_scope="read trade"),RenewableClient(now,level="demo")):
+            s=RenewableQuoteSession(secret="synthetic",refresh="synthetic",
+                quote_url=REVIEWED_QUOTE_URL,clock=lambda:now[0],client_factory=bad)
+            with self.assertRaises(PermissionError): await s._get("/api-quote-tokens")
+            self.assertIsNone(s._token)
+        old=RenewableClient([now[0]-timedelta(days=2)])
+        s=RenewableQuoteSession(secret="synthetic",refresh="synthetic",
+            quote_url=REVIEWED_QUOTE_URL,clock=lambda:now[0],client_factory=old)
+        with self.assertRaises(PermissionError): await s._get("/api-quote-tokens")
+
+    async def test_dedicated_mode_requires_isolation_and_revokes_at_close(self):
+        from uuid import UUID
+        env=dict(RAILWAY_PROJECT_ID=PROJECT,RAILWAY_ENVIRONMENT_ID=ENVIRONMENT,
+            RAILWAY_SERVICE_ID=SERVICE,RAILWAY_ENVIRONMENT_NAME="staging",
+            BXK_LIVE_TRADING_ENABLED="false",BXK_REGIME_FEED_ENABLED="true",
+            BXK_REGIME_FEED_READ_GRANT_VERIFIED="true",BXK_REGIME_FEED_ENTITLEMENT_VERIFIED="true",
+            BXK_REGIME_FEED_DEDICATED_CLIENT_VERIFIED="true",
+            BXK_REGIME_SHADOW_OWNER_UUID="11111111-2222-3333-4444-555555555555",
+            BXK_REGIME_FEED_REVIEWED_AT="2026-12-15T14:00:00+00:00",
+            BXK_REGIME_FEED_PERIOD_SECONDS="60",BXK_REGIME_FEED_TRIAL_ONLY="false",
+            BXK_REGIME_FEED_CLIENT_SECRET="synthetic",BXK_REGIME_FEED_REFRESH_TOKEN="synthetic",
+            BXK_REGIME_FEED_QUOTE_URL=REVIEWED_QUOTE_URL,
+            BXK_REGIME_FEED_SYMBOLS_JSON=json.dumps([{"canonical":s,"subscription":s,
+                "event_symbol":s+"{=5m,tho=true}"} for s in ("SPX","VIX","VIX1D")]))
+        now=[datetime(2026,12,15,15,tzinfo=timezone.utc)]
+        client=RenewableClient(now)
+        db="postgresql://synthetic:synthetic@postgres.railway.internal/railway"
+        def build(e):return build_feed_runner(e,db,clock=lambda:now[0],client_factory=client,
+                                                  streamer_type=object,candle_type=object)
+        for k,v in (("BXK_REGIME_FEED_DEDICATED_CLIENT_VERIFIED","false"),
+                    ("BXK_REGIME_FEED_CLIENT_SECRET",""),("BXK_REGIME_FEED_PERIOD_SECONDS","30"),
+                    ("BXK_REGIME_FEED_QUOTE_TOKEN","old"),("BXK_LIVE_TRADING_ENABLED","true")):
+            with self.assertRaises(ValueError):build({**env,k:v})
+        runner=build(env)
+        cache=SimpleNamespace(owner_user_id=UUID(env["BXK_REGIME_SHADOW_OWNER_UUID"]),publish=AsyncMock())
+        runtime=SimpleNamespace(cache=cache,refresh_once=AsyncMock(return_value={"rows":[]}))
+        await runner(runtime)
+        self.assertEqual(runtime.refresh_once.await_count,1)
+        self.assertTrue(await runtime.refresh_once.call_args.kwargs["permission_check"]())
+        self.assertEqual(client.calls,[])
+        now[0]=datetime(2026,12,15,21,tzinfo=timezone.utc)
+        self.assertFalse(await runtime.refresh_once.call_args.kwargs["permission_check"]())
+        cache.publish=lambda *args:True
+        await runner(runtime)
+        self.assertEqual(runtime.refresh_once.await_count,1)

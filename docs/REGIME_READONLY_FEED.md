@@ -79,3 +79,47 @@ does not prove the grant's permissions; verify them in the provider portal.
 An API-level quote token does not establish exact symbol availability,
 historical coverage, redistribution/display rights, or allowed cadence.
 These require separate review before any streaming trial.
+
+## Dedicated renewable staging feed (next release, disabled until approved)
+
+The owner has confirmed availability of a separate OAuth application and
+read-only grant; verify the **client application and the grant** are restricted
+to read and not usable for trading. Do not reuse the original production
+client secret. The provider's read scope may permit account reads, not just
+market data; our adapter never calls account endpoints.
+
+After the temporary trial is disabled and the old quote token cleared:
+- Run the existing interactive preflight with the dedicated credentials.
+- Privately set both BXK_REGIME_FEED_CLIENT_SECRET and
+  BXK_REGIME_FEED_REFRESH_TOKEN as **sealed service variables only** on the
+  dedicated staging service. Do not store them in shared variables, repo,
+  command history, environment previews, support messages or chat.
+- Only after credential isolation and preflight are verified, set
+  BXK_REGIME_FEED_DEDICATED_CLIENT_VERIFIED=true; set
+  BXK_REGIME_FEED_TRIAL_ONLY=false; retain 60-second cadence and reviewed
+  exact symbols, endpoint, provider authorization and daily calendar review.
+- Separately approve enabling BXK_REGIME_FEED_ENABLED=true. Confirm both
+  credentials are sealed by name (never retrieve values).
+- The OAuth exchange asks only for read, and only the exact quote-token REST
+  endpoint is used. Reject explicit broader scopes or non-realtime entitlement.
+  Quote tokens are cached in memory only and renewed at least five minutes
+  before expiry on demand. Reject future/expired/malformed tokens; never print
+  provider exception bodies. No production/session/order APIs.
+- The runner is bounded to the approved cash session and maximum 390 captures
+  per process, stopping at first capture failure, calendar review expiry or
+  session close. Daily session review and a controlled restart remain required;
+  automatic renewal does not mean unattended cross-day operation. An unscheduled
+  closure requires operator shutdown. No stale-data fallback.
+- Revoke the separate grant at the provider if compromise is suspected and
+  disable the feed. A quote token already issued can remain valid until its
+  expiry. A blank trial variable does not remove earlier deployment history.
+
+### Chart and comparison
+Candle-focus scale clips enabled overlays outside the candle range; the user
+can switch to All overlays. VIX1D 15-minute direction follows Pine thresholds
+(above +3% rising, below -3% falling); null remains unavailable.
+Compare exported closed-bar timestamps and raw six metric values using the
+separate observed-chart profile, which now supplies bar-end time, raw metrics
+and technical history count. Keep fixed 09:30 opening anchor and RTH-only
+ADX history in integrated calculations unless a separately approved model
+change is justified. Independent holdout parity remains required.

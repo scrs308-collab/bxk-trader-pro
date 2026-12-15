@@ -8,6 +8,7 @@ behavior. No broker, routes, order interfaces, or production changes.
 import csv
 from bisect import bisect_right
 from collections import Counter
+from dataclasses import asdict
 from datetime import timedelta
 from math import log,sqrt
 from pathlib import Path
@@ -158,10 +159,10 @@ def compare_chart(spx,vix,vix1d,manifest,config=RegimeConfig()):
         ref=number(row.get("Regime score"),optional=True)
         comparison=("not_compared" if "Regime score" not in row else "both_unavailable" if ref is None and score is None else
                     "availability_mismatch" if ref is None or score is None else "matched" if ref==score else "mismatched")
-        results.append({"bar_start":t.isoformat(),"session_date":str(day),"score":score,"reference_score":ref,
+        results.append({"bar_start":t.isoformat(),"bar_end":(t+five).isoformat(),"session_date":str(day),"score":score,"reference_score":ref,
           "comparison":comparison,"regime":regime,"reference_green":number(row.get("Confirmed favorable"),optional=True),
           "reference_red":number(row.get("Unfavorable"),optional=True),"green":green,"red":red,
           "anchor":so,"mean":mean,"opening_em":em,"remaining_em":remaining if score is not None else None,
           "put_screen":put if score is not None else None,"call_screen":call if score is not None else None,
-          "points":points,"observation_only":True})
+          "points":points,"metrics":asdict(metrics),"technical_history_bars":len(history),"observation_only":True})
     return {"profile":PROFILE,"observation_only":True,"comparison_counts":dict(Counter(r["comparison"] for r in results)),"rows":results}

@@ -23,6 +23,14 @@ global.customElements={get:()=>undefined,define:(name,cls)=>{assert.equal(name,"
 require(process.argv[1]);
 const d=JSON.parse(fs.readFileSync(0,"utf8")), validate=element.validateSnapshot;
 assert.equal(validate(d).score,d.score);
+assert.equal(element.volText(8.97),"RISING +8.97%");
+assert.equal(element.volText(-4),"FALLING -4.00%");
+assert.equal(element.volText(0),"STABLE 0.00%");
+assert.equal(element.volText(null),"—");
+const focus=element.priceBounds(d.rows,[["remaining_upper"]],true);
+const all=element.priceBounds(d.rows,[["remaining_upper"]],false);
+assert.ok(all.high>focus.high);
+assert.equal(focus.high,Math.max(...d.rows.map(r=>r.ohlc.high)));
 function invalid(f){const copy=structuredClone(d);f(copy);assert.throws(()=>validate(copy));}
 invalid(x=>x.entry_permission="APPROVED");
 invalid(x=>x.observation_only=false);
