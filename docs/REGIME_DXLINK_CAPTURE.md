@@ -97,3 +97,15 @@ and one installed SDK). No local SDK installed. The branch-only CI workflow
 installs a pinned test-only SDK 13.0.0 and requires the actual Candle model
 test and browser tests. It does not authenticate or access market data.
 No profitability or actual live readiness is claimed.
+
+## Verified GitHub Actions result
+
+Run 49440591032 at commit 1d1090d087e29f4e334909cd08eba1d1d937d5f5
+completed successfully on Ubuntu 24.04: **78 tests passed**, including five
+Chromium browser tests and the actual installed tastytrade 13.0.0 Candle
+model/streamer-method contract test. The simulated timeout, incomplete
+snapshot, cancellation, permission revocation and closing-boundary tests
+passed. No authenticated SDK Session was instantiated; no live entitlement,
+market connection, production app, scanner or actual order behavior was
+verified. Next gate: authorized staging acquisition configuration and
+exchange-calendar integration, before enabling the worker.
