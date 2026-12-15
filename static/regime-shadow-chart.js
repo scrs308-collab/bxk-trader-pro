@@ -12,7 +12,7 @@ const overlays = [
  ["put_screen","Put screen","#54ccaa",[5,3],"screens"],
  ["call_screen","Call screen","#fa8791",[5,3],"screens"]
 ];
-const metrics = [["IV / RV","ivrv"],["VIX1D / VIX","vix_ratio"],["VIX1D 15m","vol_change_15m"],["ADX","adx"],["ATR ratio","atr_ratio"],["Opening EM used","opening_em_used"],["Remaining EM","remaining_em"]];
+const metrics = [["IV / RV","ivrv"],["VIX1D / VIX","vix_ratio"],["VIX1D 15m","vol_change_15m"],["ADX","adx"],["ATR ratio","atr_ratio"],["Opening EM","opening_em"],["Opening EM used","opening_em_used"],["Remaining EM","remaining_em"]];
 const num = v => typeof v === "number" && Number.isFinite(v);
 const scoreOk = v => v === null || (Number.isInteger(v) && v >= 0 && v <= 100);
 const fmt = (v,p=2) => num(v) ? v.toFixed(p) : "—";
@@ -82,7 +82,7 @@ class BXKRegimeShadowChart extends HTMLElement {
    <div class="controls"><label>Session <select id="session" disabled></select></label><label class="cursor">Through <input id="cursor" type="range" min="0" max="0" value="0" disabled></label><button id="latest" disabled>Latest</button><label>Zoom <select id="zoom"><option value="78">Full session</option><option value="24">2 hours</option><option value="12">1 hour</option></select></label><label>Scale <select id="price-scale"><option value="candles">Candle focus</option><option value="all">All overlays</option></select></label></div>
    <div class="chart"><canvas id="canvas" role="img" aria-label="SPX five-minute candlesticks and regime bands"></canvas></div>
    <div class="legend"><label><input type="checkbox" data-overlay="mean" checked><span style="color:#f2c96d">Session mean</span></label><label><input type="checkbox" data-overlay="opening" checked><span style="color:#7aabf2">Opening EM</span></label><label><input type="checkbox" data-overlay="remaining" checked><span style="color:#aa91f3">Remaining EM</span></label><label><input type="checkbox" data-overlay="screens"><span style="color:#54ccaa">Strike screens</span></label></div>
-   <p id="scale-note" style="padding:0 16px 4px;font-size:12px"></p><div class="metrics" id="metrics"></div><div class="foot"><div id="mode">No data</div><div id="reason" role="status">Waiting for shadow snapshot.</div><p id="source"></p><p>Regime and strike screens are research only; not trade approval or executable option strikes.</p></div></section>`;
+   <p id="scale-note" style="padding:0 16px 4px;font-size:12px"></p><div class="metrics" id="metrics"></div><div class="foot"><div id="mode">No data</div><div id="reason" role="status">Waiting for shadow snapshot.</div><p id="source"></p><details id="parity" hidden><summary>TradingView comparison · observation only</summary><p id="parity-open"></p><p id="parity-ref"></p><p id="parity-vol"></p><p id="parity-remaining"></p></details><p>Regime and strike screens are research only; not trade approval or executable option strikes.</p></div></section>`;
    this.$=id=>this.shadowRoot.getElementById(id);
    this.report=null;this.clock=null;this.mode="history";this.rows=[];this.lastAsOf=-Infinity;this.follow=true;
    this.$("session").addEventListener("change",()=>{this.follow=false;this.pick();});
@@ -97,7 +97,7 @@ class BXKRegimeShadowChart extends HTMLElement {
  clear(reason="Waiting for shadow snapshot.") {
    this.report=null;this.rows=[];this.$("session").replaceChildren();this.$("session").disabled=true;this.$("cursor").disabled=true;this.$("latest").disabled=true;
    this.$("score").textContent="—";this.$("status").textContent="WAIT / NO DATA";this.$("status").style.color=colors["WAIT / NO DATA"];
-   this.$("confirm").textContent=this.$("bar").textContent="—";this.$("metrics").replaceChildren();this.$("source").textContent="";this.$("mode").textContent="No current data";this.$("reason").textContent=reason;this.draw([]);
+   this.$("confirm").textContent=this.$("bar").textContent="—";this.$("metrics").replaceChildren();this.$("source").textContent="";this.$("parity").hidden=true;this.$("mode").textContent="No current data";this.$("reason").textContent=reason;this.draw([]);
  }
  // Host chooses historical display explicitly; shadow display enforces local freshness.
  // Delayed shadow responses are dropped. Invalid/new unavailable responses clear old information.
@@ -156,6 +156,17 @@ class BXKRegimeShadowChart extends HTMLElement {
    this.$("reason").textContent=r.reasons.map(x=>x.replaceAll("_"," ")).join(" · ")||"No model warning";
    this.$("source").textContent=this.report.source+" · Captured "+labelTime(this.report.captured_at)+" · Fixed 09:30 anchor · "+(this.report.technical_history==="POSTCLOSE_SPX"?"Post-close ADX/ATR history · ":"")+this.report.model_version;
    this.$("metrics").replaceChildren(...metrics.map(([name,k])=>{const el=document.createElement("div"),a=document.createElement("small"),b=document.createElement("strong");el.className="metric";a.textContent=name;b.textContent=k==="vol_change_15m"?volText(r.metrics[k]):k==="opening_em_used"&&num(r.metrics[k])?fmt(r.metrics[k]*100,1)+"%":fmt(r.metrics[k]);el.append(a,b);return el;}));
+   const d=r.parity_diagnostics;
+   const time=v=>num(stamp(v))?clockFmt.format(stamp(v))+" ET":"—";
+   const pct=v=>num(v)?fmt(v*100,2)+"%":"—";
+   this.$("parity").hidden=!d?.fixed_open||!d?.vix1d||!d?.remaining;
+   if(!this.$("parity").hidden){
+     const f=d.fixed_open,q=d.chart_0935_comparison,v=d.vix1d,k=d.remaining;
+     this.$("parity-open").textContent="BXK official · "+time(f.bar_start)+" open "+fmt(f.price)+" · VIX1D "+fmt(f.vix1d)+" · Opening EM ±"+fmt(f.expected_move)+" · Used "+pct(f.used);
+     this.$("parity-ref").textContent=q?"Observed TradingView 09:35 reset (comparison only) · Open "+fmt(q.price)+" · VIX1D "+fmt(q.vix1d)+" · Opening EM ±"+fmt(q.expected_move)+" · Used "+pct(q.used):"Observed TradingView 09:35 reset · Not yet settled";
+     this.$("parity-vol").textContent="VIX1D candle starts · "+time(v.bar_start)+" = "+fmt(v.close)+" · 15m prior "+time(v.prior_bar_start)+" = "+fmt(v.prior_close)+" · "+volText(r.metrics.vol_change_15m);
+     this.$("parity-remaining").textContent="Remaining EM · SPX close "+fmt(k.spx_close)+" · "+(Number.isInteger(k.minutes)?k.minutes:"—")+" min to "+time(k.session_close)+" · ±"+fmt(r.metrics.remaining_em);
+   }
    this.draw(visible);
  }
  draw(rows){
