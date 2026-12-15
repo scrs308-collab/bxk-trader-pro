@@ -1,0 +1,115 @@
+"""Staging-only dashboard wiring, off by default. Never starts market capture."""
+from dataclasses import dataclass
+
+from fastapi import HTTPException
+
+from bxk_app.regime_cash_calendar import CalendarUnavailable, capture_windows
+from bxk_app.regime_shadow_http import ShadowSnapshotCache, create_shadow_router, owner_uuid
+from bxk_app.regime_shadow_worker import ShadowRefreshWorker
+from bxk_app.regime_shadow_service import unavailable, utc
+
+# All content fixed. No user identity, data, credentials or dynamic HTML inserted.
+PANEL = '''
+<details id="regime-shadow-panel" data-owner-only="true" style="margin:16px 0;">
+  <summary style="cursor:pointer;font-weight:700;padding:10px 0">SPX Integrated Regime · Staging observation</summary>
+  <bxk-regime-shadow-chart id="regime-shadow-chart"></bxk-regime-shadow-chart>
+</details>
+'''
+SCRIPTS = '''
+<script src="/static/regime-shadow-chart.js" defer></script>
+<script src="/static/regime-shadow-host.js" defer></script>
+<script src="/static/regime-shadow-mount.js" defer></script>
+'''
+
+
+@dataclass(frozen=True)
+class StagingShadowSettings:
+    enabled: bool
+    environment: str
+    auth_enabled: bool
+    preview_mode: bool
+    live_trading_enabled: bool
+    owner_user_id: str | None
+
+    @classmethod
+    def from_environment(cls, env, *, auth_enabled, preview_mode, live_trading_enabled):
+        return cls(env.get("BXK_REGIME_SHADOW_ENABLED") == "true",
+                   env.get("RAILWAY_ENVIRONMENT_NAME", ""),
+                   auth_enabled, preview_mode, live_trading_enabled,
+                   env.get("BXK_REGIME_SHADOW_OWNER_UUID"))
+
+    @property
+    def allowed(self):
+        # Require the actual platform environment AND independent safeguards.
+        # No local/production name, no auth bypass, no live-trading flag.
+        return (self.enabled is True and self.environment == "staging"
+                and self.auth_enabled is True and self.preview_mode is True
+                and self.live_trading_enabled is False
+                and owner_uuid(self.owner_user_id) is not None)
+
+
+class StagingShadowRuntime:
+    """Mount only via explicit verified non-production config.
+
+    This does not construct credentials or start any background task. The
+    cache is empty until a separately authorized owner-scoped worker is
+    explicitly configured and called by an isolated test host.
+    """
+    def __init__(self, *, settings, owner_dependency, clock=None):
+        if not settings.allowed or not callable(owner_dependency):
+            raise ValueError("Staging shadow configuration not authorized")
+        self.settings=settings
+        self.owner_dependency=owner_dependency
+        self.cache=ShadowSnapshotCache(settings.owner_user_id,**({"clock":clock} if clock else {}))
+        self.worker=ShadowRefreshWorker(cache=self.cache,owner_user_id=settings.owner_user_id,enabled=True)
+
+    def require_scoped_owner(self, request):
+        owner=self.owner_dependency(request)
+        if (not isinstance(owner,dict) or owner.get("auth_source")!="DATABASE"
+                or str(getattr(owner.get("role"),"value",owner.get("role",""))).upper()!="OWNER"
+                or owner_uuid(owner.get("user_id"))!=self.cache.owner_user_id):
+            raise HTTPException(403,"Staging owner access required",
+                                headers={"Cache-Control":"no-store"})
+        return owner
+
+    def router(self):
+        from fastapi import Request
+
+        def strict_owner(request: Request):
+            return self.require_scoped_owner(request)
+
+        return create_shadow_router(enabled=True,cache=self.cache,owner_dependency=strict_owner)
+
+    def dashboard_html(self, html, request):
+        try:
+            self.require_scoped_owner(request)
+        except HTTPException:
+            return html
+        # Fail unchanged if the documented host anchors disappear. Never
+        # replace unrelated controls or insert markup twice.
+        if ('id="regime-shadow-panel"' in html or html.count("</main>")!=1
+                or html.count("</body>")!=1):
+            return html
+        return html.replace("</main>","</main>"+PANEL,1).replace("</body>",SCRIPTS+"</body>",1)
+
+    async def refresh_once(self, *, review, permission_check, streamer_factory,
+                           candle_event_type, symbols, event_dates=frozenset()):
+        """Explicit internal refresh only; no HTTP trigger or scheduler."""
+        now=utc(self.cache.clock())
+        try:
+            windows=capture_windows(now,review=review)
+        except (CalendarUnavailable,ValueError) as exc:
+            reason=str(exc) if isinstance(exc,CalendarUnavailable) else "CALENDAR_REVIEW_REQUIRED"
+            result=unavailable(reason,now)
+            self.cache.publish(self.cache.owner_user_id,result)
+            return result
+        return await self.worker.refresh(streamer_factory=streamer_factory,
+                                         candle_event_type=candle_event_type,symbols=symbols,
+                                         sessions=windows,permission_check=permission_check,
+                                         calendar_verified=True,event_dates=event_dates)
+
+
+def create_staging_runtime(settings, *, owner_dependency, clock=None):
+    if not settings.allowed:
+        return None
+    return StagingShadowRuntime(settings=settings,owner_dependency=owner_dependency,clock=clock)
