@@ -145,6 +145,43 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stream.subscription,([s.subscription for s in SYMBOLS],"5m",{"start_time":WINDOWS[0].start,"extended_trading_hours":False}))
         self.assertTrue(stream.entered and stream.closed)
 
+    async def test_postclose_spx_uses_same_connection_and_only_settled_pair(self):
+        rth=tuple(CandleSymbol(s.canonical,s.subscription,s.subscription+"{=5m,tho=true}") for s in SYMBOLS)
+        tech=SYMBOLS[0]
+        data=[]
+        for i,t in enumerate(reversed(STARTS)):
+            for s in rth:
+                data.append(event(s,t,SNAPSHOT_BEGIN if i==0 else SNAPSHOT_END if i==len(STARTS)-1 else 0))
+        extra_times=[w.end+timedelta(minutes=5*i) for w in WINDOWS[:-1] for i in range(2)]
+        # An unrelated technical candle with a deliberately extreme price must
+        # not replace the original RTH series or appear in chart rows.
+        data.append(event(tech,STARTS[-1],SNAPSHOT_BEGIN,price=6500))
+        for i,t in enumerate(reversed(extra_times)):
+            data.append(event(tech,t,SNAPSHOT_END if i==len(extra_times)-1 else 0,price=6030+i))
+        stream=MockStreamer(data)
+        subscriptions=[]
+        original=stream.subscribe_candle
+        async def record(*args,**kwargs):
+            subscriptions.append((args,kwargs));await original(*args,**kwargs)
+        stream.subscribe_candle=record
+        r=await self.run_capture(stream,symbols=rth,postclose=True)
+        self.assertTrue(stream.entered and stream.closed)
+        self.assertEqual(len(subscriptions),2)
+        self.assertFalse(subscriptions[0][1]["extended_trading_hours"])
+        self.assertTrue(subscriptions[1][1]["extended_trading_hours"])
+        self.assertEqual(subscriptions[1][0][0],[tech.subscription])
+        self.assertEqual(r["technical_history"],"POSTCLOSE_SPX")
+        self.assertEqual(len(r["rows"]),len(STARTS))
+        self.assertEqual(r["rows"][-1]["ohlc"]["close"],6000)
+        self.assertEqual(r["entry_permission"],"NOT_AUTHORIZED")
+        missing=MockStreamer(data[:-2]+[data[-1]])
+        failed=await self.run_capture(missing,symbols=rth,postclose=True)
+        self.assertEqual(failed["reason"],"MISSING_POSTCLOSE_TECHNICAL_CANDLES")
+        rejected=MockStreamer([])
+        result=await self.run_capture(rejected,postclose=True)
+        self.assertEqual(result["reason"],"POSTCLOSE_SYMBOL_MAPPING_UNVERIFIED")
+        self.assertFalse(rejected.entered)
+
     async def test_entitlement_and_calendar_gates_before_network(self):
         async def denied(): return False
         for args,reason in (({"permission_check":denied},"DATA_ENTITLEMENT_UNVERIFIED"),
