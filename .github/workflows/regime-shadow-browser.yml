@@ -7,9 +7,14 @@ on:
       - '.github/workflows/regime-shadow-browser.yml'
       - 'bxk_app/regime_*.py'
       - 'static/regime-shadow-chart.js'
+      - 'static/regime-shadow-host.js'
       - 'docs/prototypes/regime-shadow-preview.html'
       - 'tests/test_regime*.py'
   workflow_dispatch:
+
+concurrency:
+  group: regime-shadow-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,11 +36,12 @@ jobs:
           node-version: '22'
       - name: Install test-only browser
         run: |
-          python -m pip install playwright==1.51.0 fastapi httpx
+          python -m pip install playwright==1.51.0 fastapi httpx tastytrade==13.0.0
           python -m playwright install --with-deps chromium
       - name: Run research and chart tests
         env:
           PYTHONPATH: .
+          BXK_TEST_SDK: "1"
           BXK_CHART_SCREENSHOT_DIR: ${{ runner.temp }}/regime-chart-screenshots
         run: |
           set -euo pipefail
