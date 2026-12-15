@@ -1,7 +1,7 @@
 """Order-free ASGI factory for a future dedicated regime preview.
 
 No trading router, provider session, database migration, worker startup or
-login endpoint. Sign-in and database provisioning are separate release gates.
+login by default. Optional sign-in is a separate explicitly gated release.
 """
 from pathlib import Path
 
@@ -23,7 +23,7 @@ HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 </main></body></html>"""
 
 
-def create_preview_app(*, settings, standalone_enabled, session_verifier):
+def create_preview_app(*, settings, standalone_enabled, session_verifier, signin=None):
     app = FastAPI(title="BXK Regime Preview", docs_url=None, redoc_url=None,
                   openapi_url=None)
     runtime = None
@@ -50,8 +50,9 @@ def create_preview_app(*, settings, standalone_enabled, session_verifier):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
-            "form-action 'none'; frame-ancestors 'none'"
+            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; " +
+            ("form-action 'self'; " if signin is not None and runtime is not None else "form-action 'none'; ") +
+            "frame-ancestors 'none'"
         )
         return response
 
@@ -63,8 +64,17 @@ def create_preview_app(*, settings, standalone_enabled, session_verifier):
     if runtime is not None:
         @app.get("/")
         def home(request: Request):
-            runtime.require_scoped_owner(request)
-            return HTMLResponse(runtime.dashboard_html(HTML, request))
+            try:
+                runtime.require_scoped_owner(request)
+            except HTTPException as exc:
+                if signin is not None and exc.status_code == 401:
+                    from fastapi.responses import RedirectResponse
+                    return RedirectResponse("/login", status_code=303)
+                raise
+            html = HTML
+            if signin is not None:
+                html = html.replace("</main>", '<form action="/logout" method="post"><button>Sign out</button></form></main>')
+            return HTMLResponse(runtime.dashboard_html(html, request))
 
         @app.get("/static/{filename}")
         def asset(filename: str, request: Request):
@@ -74,5 +84,8 @@ def create_preview_app(*, settings, standalone_enabled, session_verifier):
             return FileResponse(STATIC / filename, media_type="application/javascript")
 
         app.include_router(runtime.router())
+        if signin is not None:
+            from bxk_app.regime_preview_signin import add_owner_signin
+            add_owner_signin(app, owner_id=settings.owner_user_id, cookie=COOKIE, **signin)
 
     return app
