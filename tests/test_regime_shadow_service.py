@@ -43,6 +43,38 @@ class ShadowTest(unittest.TestCase):
         self.assertEqual(r["snapshot_id"], self.build(as_of=self.now + timedelta(seconds=1))["snapshot_id"])
         json.dumps(r, allow_nan=False)
 
+    def test_expected_move_diagnostics_do_not_reanchor_or_look_ahead(self):
+        from math import sqrt
+        start=self.windows[-1].start
+        changes={start: (6000, 12), start+timedelta(minutes=5): (5990, 16),
+                 start+timedelta(minutes=20): (5980, 20)}
+        rows=[]
+        for c in self.batch.candles:
+            if c.start in changes:
+                spx,iv=changes[c.start]
+                if c.symbol in ("SPX","VIX1D"):
+                    value=spx if c.symbol=="SPX" else iv
+                    c=replace(c,open=value,high=value+1,low=value-1,close=value)
+            rows.append(c)
+        r=self.build(replace(self.batch,candles=tuple(rows)))
+        today=[row for row in r["rows"] if row["session_date"]==str(start.date())]
+        self.assertIsNone(today[0]["parity_diagnostics"]["chart_0935_comparison"])
+        for row in today:
+            d=row["parity_diagnostics"]
+            self.assertAlmostEqual(row["metrics"]["opening_em"],6000*.12/sqrt(252))
+            self.assertEqual(d["fixed_open"]["price"],6000)
+        d=today[4]["parity_diagnostics"]
+        self.assertAlmostEqual(d["chart_0935_comparison"]["expected_move"],5990*.16/sqrt(252))
+        self.assertEqual(d["chart_0935_comparison"]["price"],5990)
+        self.assertEqual(d["vix1d"]["close"],20)
+        self.assertEqual(d["vix1d"]["prior_close"],16)
+        self.assertEqual(datetime.fromisoformat(d["vix1d"]["bar_start"])-datetime.fromisoformat(d["vix1d"]["prior_bar_start"]),timedelta(minutes=15))
+        self.assertAlmostEqual(today[4]["metrics"]["vol_change_15m"],25)
+        self.assertAlmostEqual(today[4]["metrics"]["remaining_em"],5980*.20/sqrt(252)*sqrt(365/390))
+        for row in today[:3]:
+            self.assertIsNone(row["parity_diagnostics"]["vix1d"]["prior_close"])
+        self.assertEqual(r["entry_permission"],"NOT_AUTHORIZED")
+
     def test_missing_candle(self):
         r = self.build(replace(self.batch, candles=self.batch.candles[:-1]))
         self.assertEqual(r["reason"], "MISSING_SYNCHRONIZED_CANDLES")
