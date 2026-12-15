@@ -53,7 +53,7 @@ class CalendarTest(unittest.TestCase):
             capture_windows(early,review=self.review(early))
 
 
-def test_owner(request):
+def _synthetic_owner(request):
     token=request.headers.get("x-test-owner")
     if token is None:
         raise HTTPException(403)
@@ -64,7 +64,7 @@ def test_owner(request):
 
 class StagingRuntimeTest(unittest.IsolatedAsyncioTestCase):
     def make(self,settings=SETTINGS):
-        runtime=create_staging_runtime(settings,owner_dependency=test_owner,clock=lambda:NOW)
+        runtime=create_staging_runtime(settings,owner_dependency=_synthetic_owner,clock=lambda:NOW)
         app=FastAPI()
         if runtime:
             app.include_router(runtime.router())
