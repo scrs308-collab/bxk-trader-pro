@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, Request, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic import StrictBool
@@ -164,9 +164,57 @@ def logout():
     return response
 
 
+
+_CLOSING_PRESSURE_PANEL = '''<details open id="closing-pressure-panel" data-owner-only="true" style="margin:16px 0;">
+  <summary style="cursor:pointer;font-weight:700;padding:10px 0">SPX Closing Pressure · Experimental replay</summary>
+  <div style="margin:8px 0 14px;padding:12px 16px;border:1px solid currentColor;border-radius:8px;">
+    <p style="margin:0 0 4px;">Historical replay · 3:55 p.m. ET</p>
+    <div role="status" aria-live="polite" aria-atomic="true">
+      <p style="margin:0;font-size:1.6rem;font-weight:750;"><span id="cp-arrow" aria-hidden="true">—</span> <span id="cp-headline">Not run yet</span></p>
+      <p id="cp-result" style="margin:4px 0 0;">Select both CSVs and a session date.</p>
+    </div>
+  </div>
+  <p>Live signal unavailable. Replay 3:55 p.m. ET on a full trading day with 1-minute TradingView exports. Use SPX and ES; include ES Volume for context. ES1! roll periods can distort the volume comparison.</p>
+  <p>Your files stay in this browser. Research only; does not affect orders or trade rules.</p>
+  <p><label>SPX CSV <input type="file" accept=".csv,text/csv" id="cp-spx"></label></p>
+  <p><label>ES CSV <input type="file" accept=".csv,text/csv" id="cp-es"></label></p>
+  <p><label>Session date (Eastern) <input type="date" id="cp-day"></label></p>
+  <button type="button" id="cp-run">Run replay</button>
+</details>'''
+_CLOSING_PRESSURE_ASSET = Path(__file__).resolve().parent / "workbench_closing_pressure_replay.js"
+
+
+def _closing_pressure_enabled():
+    return (
+        os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging"
+        and os.getenv("RAILWAY_ENVIRONMENT_ID") == "2a6477a2-46b9-48fa-9962-4c0ae60fb52a"
+        and os.getenv("RAILWAY_PROJECT_ID") == "dac1ba61-75ef-4892-b748-c1d137dbc0d9"
+        and os.getenv("RAILWAY_SERVICE_ID") == "3031cca2-44d6-4608-9f06-1d3998e14dbf"
+        and os.getenv("BXK_PREVIEW_MODE", "").strip().lower() == "true"
+        and os.getenv("BXK_LIVE_TRADING_ENABLED", "").strip().lower() == "false"
+    )
+
+
+@app.get("/api/workbench/closing-pressure-replay.js", include_in_schema=False)
+def closing_pressure_asset():
+    if not _closing_pressure_enabled():
+        raise HTTPException(404, "Not found")
+    return FileResponse(_CLOSING_PRESSURE_ASSET, media_type="application/javascript")
+
+
 @app.get("/")
 def index():
-    return FileResponse(ROOT / "index.html", headers={"Cache-Control": "no-store"})
+    index_file = ROOT / "index.html"
+    headers = {"Cache-Control": "no-store"}
+    if _closing_pressure_enabled():
+        html = index_file.read_text(encoding="utf-8")
+        anchor = '<main class="dashboard">'
+        if html.count(anchor) == 1 and html.count("</body>") == 1 and 'id="closing-pressure-panel"' not in html:
+            script = '<script src="/api/workbench/closing-pressure-replay.js" defer></script>'
+            html = html.replace(anchor, _CLOSING_PRESSURE_PANEL + anchor, 1)
+            html = html.replace("</body>", script + "</body>", 1)
+            return HTMLResponse(html, headers=headers)
+    return FileResponse(index_file, headers=headers)
 
 
 @app.get("/api/workbench/expirations")
