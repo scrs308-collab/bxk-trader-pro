@@ -48,7 +48,19 @@
   }
   if (typeof module!=="undefined"&&module.exports) module.exports={read,replay};
   if (typeof document==="undefined"||!$("run")) return;
-  function show(message) { $("result").textContent=message; }
+  const indicators = {
+    "Upward pressure":["↑","Upward pressure"],
+    "Downward pressure":["↓","Downward pressure"],
+    "No signal":["↔","No clear pressure"],
+    "unavailable":["—","Data unavailable"],
+    "pending":["—","Not run yet"]
+  };
+  function show(message, state="unavailable") {
+    const [arrow, title]=indicators[state];
+    $("arrow").textContent=arrow;
+    $("headline").textContent=title;
+    $("result").textContent=message;
+  }
   async function run() {
     const s=$("spx").files[0],e=$("es").files[0];
     if(!s || !e || !$("day").value) return show("Data unavailable: select both files and the replay date.");
@@ -62,10 +74,10 @@
       if(!result) return show("Data unavailable: both exports need all 15 matching one-minute bars from 3:40 through 3:55 p.m. ET on this date.");
       const volume=result.ratio===null?"ES volume context unavailable":"ES volume: "+result.ratio.toFixed(2)+"× the median of "+result.n+" earlier sessions (not a filter)";
       const outcome=result.outcome===null?"4:00 chart outcome unavailable":"3:55 to 4:00 SPX chart move: "+(result.outcome>=0?"+":"")+result.outcome.toFixed(2)+" points";
-      show(day+" · 3:55 p.m. ET historical replay: "+result.direction+". "+volume+". "+outcome+".");
+      show(day+" · "+volume+". "+outcome+".",result.direction);
     } catch(e) { show("Data unavailable: "+e.message); }
     finally { $("run").disabled=false; }
   }
   $("run").addEventListener("click",run);
-  for(const id of ["spx","es","day"]) $(id).addEventListener("change",()=>show("Select Run replay to evaluate your inputs."));
+  for(const id of ["spx","es","day"]) $(id).addEventListener("change",()=>show("Select Run replay to evaluate your inputs.","pending"));
 })();
