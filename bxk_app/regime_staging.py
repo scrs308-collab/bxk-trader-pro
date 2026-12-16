@@ -14,8 +14,19 @@ PANEL = '''
   <summary style="cursor:pointer;font-weight:700;padding:10px 0">SPX Integrated Regime · Staging observation</summary>
   <bxk-regime-shadow-chart id="regime-shadow-chart"></bxk-regime-shadow-chart>
 </details>
+<details id="closing-pressure-panel" data-owner-only="true" style="margin:16px 0;">
+  <summary style="cursor:pointer;font-weight:700;padding:10px 0">SPX Closing Pressure · Experimental replay</summary>
+  <p>Live signal unavailable. Replay 3:55 p.m. ET on a full trading day with 1-minute TradingView exports. Use SPX and ES; include ES Volume for context. ES1! roll periods can distort the volume comparison.</p>
+  <p>Your files stay in this browser. Research only; does not affect orders or trade rules.</p>
+  <p><label>SPX CSV <input type="file" accept=".csv,text/csv" id="cp-spx"></label></p>
+  <p><label>ES CSV <input type="file" accept=".csv,text/csv" id="cp-es"></label></p>
+  <p><label>Session date (Eastern) <input type="date" id="cp-day"></label></p>
+  <button type="button" id="cp-run">Run replay</button>
+  <p id="cp-result" role="status">Data unavailable until both files and a date are selected.</p>
+</details>
 '''
 SCRIPTS = '''
+<script src="/static/closing-pressure-replay.js" defer></script>
 <script src="/static/regime-shadow-chart.js" defer></script>
 <script src="/static/regime-shadow-host.js" defer></script>
 <script src="/static/regime-shadow-mount.js" defer></script>
