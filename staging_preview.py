@@ -104,6 +104,8 @@ async def staging_auth(request: Request, call_next):
         if path.startswith("/api/") or path.startswith("/static/"):
             return JSONResponse({"detail": "Sign in required."}, status_code=401)
         return RedirectResponse("/login", status_code=303)
+    if path == "/static/index.html" and _closing_pressure_enabled():
+        return RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -208,10 +210,10 @@ def index():
     headers = {"Cache-Control": "no-store"}
     if _closing_pressure_enabled():
         html = index_file.read_text(encoding="utf-8")
-        anchor = '<main class="dashboard">'
+        anchor = '<div class="card-label">TRADE WORKBENCH</div>'
         if html.count(anchor) == 1 and html.count("</body>") == 1 and 'id="closing-pressure-panel"' not in html:
             script = '<script src="/api/workbench/closing-pressure-replay.js" defer></script>'
-            html = html.replace(anchor, _CLOSING_PRESSURE_PANEL + anchor, 1)
+            html = html.replace(anchor, anchor + _CLOSING_PRESSURE_PANEL, 1)
             html = html.replace("</body>", script + "</body>", 1)
             return HTMLResponse(html, headers=headers)
     return FileResponse(index_file, headers=headers)
