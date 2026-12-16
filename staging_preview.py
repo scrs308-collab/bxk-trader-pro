@@ -104,8 +104,6 @@ async def staging_auth(request: Request, call_next):
         if path.startswith("/api/") or path.startswith("/static/"):
             return JSONResponse({"detail": "Sign in required."}, status_code=401)
         return RedirectResponse("/login", status_code=303)
-    if path == "/static/index.html" and _closing_pressure_enabled():
-        return RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
