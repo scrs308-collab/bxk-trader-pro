@@ -16,13 +16,19 @@ PANEL = '''
 </details>
 <details id="closing-pressure-panel" data-owner-only="true" style="margin:16px 0;">
   <summary style="cursor:pointer;font-weight:700;padding:10px 0">SPX Closing Pressure · Experimental replay</summary>
+  <div style="margin:8px 0 14px;padding:12px 16px;border:1px solid currentColor;border-radius:8px;">
+    <p style="margin:0 0 4px;">Historical replay · 3:55 p.m. ET</p>
+    <div role="status" aria-live="polite" aria-atomic="true">
+      <p style="margin:0;font-size:1.6rem;font-weight:750;"><span id="cp-arrow" aria-hidden="true">—</span> <span id="cp-headline">Not run yet</span></p>
+      <p id="cp-result" style="margin:4px 0 0;">Select both CSVs and a session date.</p>
+    </div>
+  </div>
   <p>Live signal unavailable. Replay 3:55 p.m. ET on a full trading day with 1-minute TradingView exports. Use SPX and ES; include ES Volume for context. ES1! roll periods can distort the volume comparison.</p>
   <p>Your files stay in this browser. Research only; does not affect orders or trade rules.</p>
   <p><label>SPX CSV <input type="file" accept=".csv,text/csv" id="cp-spx"></label></p>
   <p><label>ES CSV <input type="file" accept=".csv,text/csv" id="cp-es"></label></p>
   <p><label>Session date (Eastern) <input type="date" id="cp-day"></label></p>
   <button type="button" id="cp-run">Run replay</button>
-  <p id="cp-result" role="status">Data unavailable until both files and a date are selected.</p>
 </details>
 '''
 SCRIPTS = '''
