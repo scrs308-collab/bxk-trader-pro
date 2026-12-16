@@ -14,6 +14,7 @@ from bxk_app.regime_staging import create_staging_runtime
 
 COOKIE = "__Host-bxk_regime_preview"
 ASSETS = frozenset({
+    "closing-pressure-replay.js",
     "regime-shadow-chart.js", "regime-shadow-host.js", "regime-shadow-mount.js"
 })
 STATIC = Path(__file__).resolve().parents[1] / "static"
