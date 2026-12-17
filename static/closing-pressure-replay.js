@@ -97,7 +97,8 @@
           state.es_move.toFixed(2)+" pts · ES 3:50–3:55 volume: "+
           (state.es_volume===null?"unavailable":state.es_volume.toLocaleString())+
           " · historical volume ratio unavailable · captured "+
-          new Date(state.captured_at).toLocaleTimeString("en-US",{timeZone:"America/New_York"})+" ET";
+          new Date(state.captured_at).toLocaleTimeString("en-US",{timeZone:"America/New_York"})+" ET"+
+          (Number.isFinite(state.outcome)&&Number.isFinite(state.close_price)?" · Actual 3:55–4:00 SPX move: "+(state.outcome>=0?"+":"")+state.outcome.toFixed(2)+" pts · Close "+state.close_price.toFixed(2):" · Final SPX move not yet verified");
       }else{
         const labels={disabled:"Live feed not enabled",waiting:"Waiting until 3:55 p.m. ET",
           capturing:"Waiting for settled candles",no_session:"No full cash session",
