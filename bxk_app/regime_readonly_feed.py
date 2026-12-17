@@ -245,6 +245,7 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
     active_day = None
     attempts = 0
     closing_day = None
+    closing_preflight_day = None
 
     def publish(reason):
         runtime.cache.publish(owner, unavailable(reason, utc(clock())))
@@ -311,6 +312,24 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
                 from bxk_app.regime_closing_pressure import capture_closing, decision_time
                 cutoff = decision_time(window)
                 n = utc(clock())
+                if (closing_preflight_day != day and cutoff is not None
+                        and utc(window.start)+timedelta(minutes=15,seconds=10) <= n < cutoff-timedelta(minutes=15)):
+                    closing_preflight_day = day
+                    try:
+                        preflight = await capture_closing(window=window, clock=clock,
+                            spx_mapping=next(s for s in symbols if s.canonical == "SPX"),
+                            resolve_es=closing_resolver, permitted=permitted,
+                            streamer_factory=lambda: streamer_type(session), candle_type=candle_type,
+                            preflight=True)
+                        if preflight is None:
+                            raise ValueError("Preflight window elapsed")
+                        runtime.closing_preflight = {"session":day.isoformat(), **preflight}
+                        log.info("REGIME_CLOSING_PREFLIGHT_OK volume=%s", preflight["volume_available"])
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        runtime.closing_preflight = {"session":day.isoformat(),"status":"unavailable"}
+                        log.warning("REGIME_CLOSING_PREFLIGHT_UNAVAILABLE")
                 if cutoff is not None and cutoff+timedelta(seconds=10) <= n < cutoff+timedelta(minutes=2):
                     closing_day = day
                     try:
