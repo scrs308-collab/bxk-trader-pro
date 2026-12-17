@@ -112,6 +112,9 @@ class StagingShadowRuntime:
             window = scheduled_window(day)
         except CalendarUnavailable:
             return {"status":"unavailable"}
+        retained = self.cache.retained_observation()
+        if retained is not None:
+            return dict(retained)
         cutoff = decision_time(window) if window else None
         if cutoff is None:
             return {"status":"no_session"}
@@ -146,23 +149,25 @@ class StagingShadowRuntime:
         return html.replace("</main>","</main>"+PANEL,1).replace("</body>",SCRIPTS+"</body>",1)
 
     async def refresh_once(self, *, review, permission_check, streamer_factory,
-                           candle_event_type, symbols, event_dates=frozenset(),postclose=False):
+                           candle_event_type, symbols, event_dates=frozenset(),postclose=False,final_capture=False):
         """Explicit internal refresh only; no HTTP trigger or scheduler."""
         now=utc(self.cache.clock())
         try:
-            windows=capture_windows(now,review=review)
+            windows=capture_windows(now,review=review,final_capture=final_capture)
         except (CalendarUnavailable,ValueError) as exc:
             reason=str(exc) if isinstance(exc,CalendarUnavailable) else "CALENDAR_REVIEW_REQUIRED"
             result=unavailable(reason,now)
-            self.cache.publish(self.cache.owner_user_id,result)
+            if not final_capture:
+                self.cache.publish(self.cache.owner_user_id,result)
             return result
         return await self.worker.refresh(streamer_factory=streamer_factory,
                                          candle_event_type=candle_event_type,symbols=symbols,
                                          sessions=windows,permission_check=permission_check,
-                                         calendar_verified=True,event_dates=event_dates,postclose=postclose)
+                                         calendar_verified=True,event_dates=event_dates,postclose=postclose,**({"final_capture":True} if final_capture else {}))
 
 
 def create_staging_runtime(settings, *, owner_dependency, clock=None):
     if not settings.allowed:
         return None
     return StagingShadowRuntime(settings=settings,owner_dependency=owner_dependency,clock=clock)
+
