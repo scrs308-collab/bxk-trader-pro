@@ -28,13 +28,18 @@ class ShadowRefreshWorker:
         if self._lock.locked():
             return unavailable("SHADOW_CAPTURE_IN_PROGRESS", utc(self.clock()))
         async with self._lock:
+            final = capture_options.get("final_capture", False)
             try:
                 result = await capture_shadow_snapshot(clock=self.clock, **capture_options)
             except asyncio.CancelledError:
-                self.cache.publish(self.owner_id, unavailable("SHADOW_CAPTURE_CANCELLED", utc(self.clock())))
+                if not final:
+                    self.cache.publish(self.owner_id, unavailable("SHADOW_CAPTURE_CANCELLED", utc(self.clock())))
                 raise
             except Exception:
                 result = unavailable("SHADOW_CAPTURE_FAILED", utc(self.clock()))
-            if not self.cache.publish(self.owner_id, result):
+            if final and not result.get("rows"):
+                return result
+            if not self.cache.publish(self.owner_id, result, **({"final_capture":True} if final else {})):
                 return unavailable("SHADOW_SNAPSHOT_REJECTED", utc(self.clock()))
             return result
+
