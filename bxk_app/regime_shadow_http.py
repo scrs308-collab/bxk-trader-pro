@@ -49,11 +49,118 @@ class ShadowSnapshotCache:
         self._lock = Lock()
         self._payload = None
         self._watermark = None
+        self._review_enabled = False
+        self._last_good = None
+        self._archive = None
+        self._observation = None
+        self._archive_engine = None
+
+    def enable_review(self, database_url=None):
+        """Internal staging startup only; no provider calls from HTTP."""
+        self._review_enabled = True
+        if database_url is None:
+            return
+        try:
+            from sqlalchemy import create_engine, text
+            # The caller has already validated the exact private staging DB.
+            url = database_url
+            if url.startswith("postgres://"):
+                url = "postgresql+psycopg://" + url[len("postgres://"):]
+            elif url.startswith("postgresql://"):
+                url = "postgresql+psycopg://" + url[len("postgresql://"):]
+            self._archive_engine = create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout":5})
+            with self._archive_engine.begin() as conn:
+                conn.execute(text("CREATE TABLE IF NOT EXISTS bxk_regime_session_review (owner_id UUID NOT NULL, session_date DATE NOT NULL, payload TEXT NOT NULL, observation TEXT, PRIMARY KEY (owner_id, session_date))"))
+                row = conn.execute(text("SELECT payload, observation FROM bxk_regime_session_review WHERE owner_id=:owner ORDER BY session_date DESC LIMIT 1"),
+                    {"owner":str(self.owner_user_id)}).first()
+                if row:
+                    snapshot=json.loads(row[0])
+                    if self._valid_archive(snapshot):
+                        self._archive=snapshot
+                        self._observation=json.loads(row[1]) if row[1] else None
+        except Exception:
+            self._archive_engine=None
+            import logging
+            logging.getLogger("uvicorn.error").warning("REGIME_SESSION_ARCHIVE_STORAGE_UNAVAILABLE")
+
+    def _valid_archive(self, snapshot):
+        try:
+            from bxk_app.regime_cash_calendar import scheduled_window
+            from bxk_app.regime_engine import ET
+            from datetime import date
+            review=snapshot["session_review"]
+            tail=snapshot["rows"][-1]
+            window=scheduled_window(date.fromisoformat(review["session_date"]))
+            close=parse_stamp(review["close_at"])
+            end=parse_stamp(tail["bar_end"])
+            captured=parse_stamp(snapshot["captured_at"])
+            return (window is not None and close==utc(window.end)
+                    and snapshot["observation_only"] is True and snapshot["entry_permission"]=="NOT_AUTHORIZED"
+                    and snapshot["model_version"]==PROFILE and snapshot["schema_version"]=="bxk-regime-shadow-1"
+                    and 0<len(snapshot["rows"])<=780 and tail["session_date"]==review["session_date"]
+                    and type(review["complete"]) is bool and end<=close and end<=captured<=parse_stamp(snapshot["as_of"])
+                    and (end==close if review["complete"] else end<close))
+        except (KeyError, TypeError, ValueError, IndexError):
+            return False
+
+    def retained_observation(self):
+        return self._observation if self._closed_review(utc(self.clock())) is not None else None
+
+    def _closed_review(self, now):
+        from bxk_app.regime_cash_calendar import scheduled_window, CalendarUnavailable
+        from bxk_app.regime_engine import ET
+        archive=self._archive
+        if archive is None or not self._valid_archive(archive):
+            return None
+        review=archive["session_review"]
+        close=parse_stamp(review["close_at"])
+        if now<close or now-close>timedelta(days=7):
+            return None
+        try:
+            w=scheduled_window(now.astimezone(ET).date())
+        except CalendarUnavailable:
+            return None
+        if w is not None and utc(w.start)<=now<utc(w.end):
+            return None
+        # Never show an older day as today's completed session.
+        if w is not None and now>=utc(w.end) and now.astimezone(ET).date().isoformat()!=review["session_date"]:
+            return None
+        return archive
+
+    def finish_session(self, owner_user_id, window, observation=None):
+        if not self._authorized_owner(owner_user_id):
+            raise PermissionError("Owner scope mismatch")
+        if not self._review_enabled or utc(self.clock())<utc(window.end):
+            return
+        day=window.start.date().isoformat()
+        with self._lock:
+            archive=self._archive
+            if archive is None or archive["session_review"]["session_date"]!=day:
+                if self._last_good is None:
+                    return
+                archive=json.loads(self._last_good)
+                if archive["rows"][-1]["session_date"]!=day:
+                    return
+                archive["session_review"]={"session_date":day,"close_at":utc(window.end).isoformat(),"complete":False}
+            if not self._valid_archive(archive):
+                return
+            self._archive=archive
+            self._observation=observation if observation and observation.get("session")==day else None
+        if self._archive_engine is not None:
+            try:
+                from sqlalchemy import text
+                with self._archive_engine.begin() as conn:
+                    conn.execute(text("INSERT INTO bxk_regime_session_review (owner_id,session_date,payload,observation) VALUES (:owner,:day,:payload,:obs) ON CONFLICT (owner_id,session_date) DO UPDATE SET payload=EXCLUDED.payload,observation=EXCLUDED.observation"),
+                        {"owner":str(self.owner_user_id),"day":day,"payload":json.dumps(archive,allow_nan=False),
+                         "obs":json.dumps(self._observation,allow_nan=False) if self._observation else None})
+            except Exception:
+                import logging
+                logging.getLogger("uvicorn.error").warning("REGIME_SESSION_ARCHIVE_WRITE_UNAVAILABLE")
 
     def _authorized_owner(self, owner_user_id):
         return owner_uuid(owner_user_id) == self.owner_user_id
 
-    def publish(self, owner_user_id, snapshot):
+    def publish(self, owner_user_id, snapshot, *, final_capture=False):
         if not self._authorized_owner(owner_user_id):
             raise PermissionError("Owner scope mismatch")
         if (not isinstance(snapshot, dict)
@@ -87,12 +194,25 @@ class ShadowSnapshotCache:
                     or last.get("regime") != snapshot.get("status")
                     or last.get("score") != snapshot.get("score")):
                 raise ValueError("Invalid snapshot identity or freshness")
+        if final_capture:
+            from bxk_app.regime_cash_calendar import final_window
+            window=final_window(now)
+            if not self._review_enabled or not snapshot["rows"] or bar_end!=utc(window.end):
+                raise ValueError("Final session review requires settled closing candle")
+            snapshot=dict(snapshot,session_review={"session_date":window.start.date().isoformat(),
+                "close_at":utc(window.end).isoformat(),"complete":True})
+            if not self._valid_archive(snapshot):
+                raise ValueError("Invalid final review")
         payload = json.dumps(snapshot, allow_nan=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > 5_000_000:
             raise ValueError("Snapshot exceeds cache bound")
         with self._lock:
             if self._watermark is not None and as_of < self._watermark:
                 return False
+            if final_capture:
+                self._archive=json.loads(payload)
+                self._watermark=as_of
+                return True
             # Equal time may be republished identically, or an unavailable
             # state may revoke current data. A conflict otherwise fails closed.
             if self._watermark == as_of and self._payload != payload:
@@ -101,12 +221,34 @@ class ShadowSnapshotCache:
                     return False
             self._payload = payload
             self._watermark = as_of
+            if self._review_enabled and snapshot["rows"]:
+                self._last_good=payload
         return True
 
     def read(self, owner_user_id):
         if not self._authorized_owner(owner_user_id):
             raise PermissionError("Owner scope mismatch")
         now = utc(self.clock())
+        if self._review_enabled:
+            from bxk_app.regime_cash_calendar import scheduled_window, CalendarUnavailable
+            from bxk_app.regime_engine import ET
+            try:
+                w=scheduled_window(now.astimezone(ET).date())
+                if w is None or not utc(w.start)<=now<utc(w.end):
+                    archive=self._closed_review(now)
+                    # During the short final capture window the validated last
+                    # intraday bar remains visible, explicitly incomplete.
+                    if archive is None and w is not None and now>=utc(w.end) and self._last_good:
+                        candidate=json.loads(self._last_good)
+                        candidate["session_review"]={"session_date":w.start.date().isoformat(),
+                            "close_at":utc(w.end).isoformat(),"complete":False}
+                        if self._valid_archive(candidate):
+                            archive=candidate
+                    if archive is not None:
+                        return json.loads(json.dumps(archive))
+                    return unavailable("MARKET_CLOSED_NO_SESSION_REVIEW",now)
+            except CalendarUnavailable:
+                return unavailable("CALENDAR_DATE_OUT_OF_RANGE",now)
         with self._lock:
             raw = self._payload
         if raw is None:
@@ -155,3 +297,4 @@ def create_shadow_router(*, enabled=False, cache=None, owner_dependency=None):
         return JSONResponse(result, headers=headers)
 
     return router
+
