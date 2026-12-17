@@ -78,6 +78,42 @@
     } catch(e) { show("Data unavailable: "+e.message); }
     finally { $("run").disabled=false; }
   }
+  // Server performs acquisition; the browser only reads the owner's result.
+  async function live() {
+    const heading=$("live-headline"), detail=$("live-result");
+    if (!heading || !detail || document.hidden || live.busy || !document.getElementById("closing-pressure-panel").open) return;
+    live.busy=true;
+    try {
+      const response=await fetch("/api/regime/closing-pressure",{cache:"no-store",credentials:"same-origin"});
+      if (response.status===401||response.status===403) {
+        heading.textContent="Sign in required";detail.textContent="Reload and sign in to view the observation.";return;
+      }
+      if(!response.ok) throw Error("Feed status unavailable");
+      const state=await response.json();
+      if(state.status==="observed"){
+        const [arrow,title]=indicators[state.direction];
+        heading.textContent=arrow+" "+title;
+        detail.textContent=state.session+" · "+state.contract+" · 15 completed 1-minute bars · ES move: "+
+          state.es_move.toFixed(2)+" pts · ES 3:50–3:55 volume: "+
+          (state.es_volume===null?"unavailable":state.es_volume.toLocaleString())+
+          " · historical volume ratio unavailable · captured "+
+          new Date(state.captured_at).toLocaleTimeString("en-US",{timeZone:"America/New_York"})+" ET";
+      }else{
+        const labels={disabled:"Live feed not enabled",waiting:"Waiting until 3:55 p.m. ET",
+          capturing:"Waiting for settled candles",no_session:"No full cash session",
+          unavailable:"Data unavailable"};
+        heading.textContent=labels[state.status]||"Data unavailable";
+        detail.textContent="Observation only. No signal without a complete, verified SPX and ES capture.";
+      }
+    } catch {heading.textContent="Data unavailable";detail.textContent="Could not read the current server observation.";}
+    finally{live.busy=false;}
+  }
+  if($("live-headline")){
+    live();setInterval(live,5000);
+    document.getElementById("closing-pressure-panel").addEventListener("toggle",live);
+    document.addEventListener("visibilitychange",live);
+    window.addEventListener("focus",live);
+  }
   $("run").addEventListener("click",run);
   for(const id of ["spx","es","day"]) $(id).addEventListener("change",()=>show("Select Run replay to evaluate your inputs.","pending"));
 })();
