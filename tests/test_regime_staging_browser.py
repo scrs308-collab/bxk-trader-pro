@@ -32,7 +32,8 @@ class StagingBrowserTest(unittest.TestCase):
                     if url=="http://bxk-shadow.test/":
                         route.fulfill(content_type="text/html; charset=utf-8",body=html)
                     elif url in ["http://bxk-shadow.test/static/"+name for name in
-                                 ("regime-shadow-chart.js","regime-shadow-host.js","regime-shadow-mount.js")]:
+                                 ("regime-shadow-chart.js","regime-shadow-host.js","regime-shadow-mount.js",
+                                  "closing-pressure-replay.js")]:
                         route.fulfill(content_type="application/javascript; charset=utf-8",body=(ROOT/"static"/url.rsplit("/",1)[-1]).read_text())
                     elif url=="http://bxk-shadow.test/api/regime-shadow/snapshot":
                         requests.append(route.request.method)
