@@ -104,6 +104,11 @@ def create_preview_app(*, settings, standalone_enabled, session_verifier, signin
                 raise HTTPException(404, "Not found")
             return FileResponse(STATIC / filename, media_type="application/javascript")
 
+        @app.get("/api/regime/closing-pressure")
+        def closing_pressure(request: Request):
+            runtime.require_scoped_owner(request)
+            return JSONResponse(runtime.closing_status())
+
         app.include_router(runtime.router())
         if signin is not None:
             from bxk_app.regime_preview_signin import add_owner_signin
