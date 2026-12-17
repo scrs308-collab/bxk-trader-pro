@@ -176,6 +176,7 @@ class ProviderCalendar:
 
     def clear(self):
         self._access = self._access_at = self._history = None
+        self.failure_stage = "LOCAL_CALENDAR"
 
     @staticmethod
     def _bounds(row):
@@ -184,6 +185,7 @@ class ProviderCalendar:
         return _stamp(row["open-at"]), _stamp(row["close-at"])
 
     async def review(self):
+        self.failure_stage = "LOCAL_CALENDAR"
         now = utc(self._clock())
         windows = scheduled_history(now)
         expected = tuple((utc(w.start), utc(w.end)) for w in windows)
@@ -193,29 +195,44 @@ class ProviderCalendar:
             if (self._access is None or not self._access_at <= now
                     < self._access_at + timedelta(minutes=10)):
                 self._access = None
+                self.failure_stage = "OAUTH_READ"
                 data = await _read_access(client, self._secret, self._refresh)
                 self._access = data["access_token"]
                 self._access_at = now
             headers = {"Authorization": "Bearer " + self._access}
             if self._history != expected:
+                self.failure_stage = "PROVIDER_HISTORY"
                 response = await client.get(BASE + "/market-time/sessions", headers=headers,
                     params={"instrument-collection": "Equity",
                             "from-date": windows[0].start.astimezone(ET).date().isoformat(),
                             "to-date": windows[-1].start.astimezone(ET).date().isoformat()})
                 response.raise_for_status()
                 items = response.json()["data"]["items"]
-                if not isinstance(items, list) or tuple(sorted(self._bounds(x) for x in items)) != expected:
+                # The live provider can include one preceding session beyond
+                # the requested from-date. Accept only the exact reviewed
+                # preceding session plus all requested windows; never accept
+                # missing, duplicate, shortened, unexpected or future rows.
+                if not isinstance(items, list):
                     raise CalendarUnavailable("PROVIDER_CALENDAR_MISMATCH")
+                actual = tuple(sorted(self._bounds(x) for x in items))
+                if actual != expected:
+                    extended = tuple((utc(w.start), utc(w.end)) for w in
+                                     scheduled_history(now, session_count=len(windows)+1))
+                    if actual != extended:
+                        raise CalendarUnavailable("PROVIDER_CALENDAR_MISMATCH")
                 self._history = expected
+            self.failure_stage = "PROVIDER_CURRENT"
             response = await client.get(BASE + "/market-time/equities/sessions/current", headers=headers)
             response.raise_for_status()
             current = response.json()["data"]
             if (self._bounds(current) != expected[-1] or current.get("state") != "Open"
                     or self._bounds(current["previous-session"]) != expected[-2]):
                 raise CalendarUnavailable("PROVIDER_MARKET_NOT_VERIFIED_OPEN")
+        self.failure_stage = "CALENDAR_FRESHNESS"
         checked = utc(self._clock())
         if scheduled_history(checked) != windows or checked-now > timedelta(seconds=60):
             raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_STALE")
+        self.failure_stage = "VERIFIED"
         return ProviderCalendarReview(CALENDAR_VERSION, now, windows)
 
 
@@ -263,8 +280,10 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
             calendar.clear()
             active_day, attempts = day, 0
         started = asyncio.get_running_loop().time()
+        stage = "CALENDAR"
         try:
             review = await calendar.review()
+            stage = "CALENDAR_FRESHNESS"
 
             async def permitted():
                 n = utc(clock())
@@ -276,6 +295,7 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
             if utc(window.end)-utc(clock()) <= timedelta(seconds=20):
                 await sleep(max(1, (utc(window.end)-utc(clock())).total_seconds()))
                 continue
+            stage = "CAPTURE"
             result = await runtime.refresh_once(review=review, permission_check=permitted,
                 streamer_factory=lambda: streamer_type(session), candle_event_type=candle_type,
                 symbols=symbols, postclose=postclose)
@@ -288,13 +308,21 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
                 failed_day = day
         except asyncio.CancelledError:
             raise
-        except Exception:
-            # No error bodies, tokens, provider payloads or identities in logs.
+        except Exception as exc:
+            # Only allowlisted static stages and numeric HTTP statuses; never
+            # include exception text, response bodies, credentials or identities.
+            if stage == "CALENDAR":
+                stage = getattr(calendar, "failure_stage", "CALENDAR")
+            if stage not in ("LOCAL_CALENDAR", "OAUTH_READ", "PROVIDER_HISTORY",
+                             "PROVIDER_CURRENT", "CALENDAR_FRESHNESS", "CAPTURE"):
+                stage = "UNKNOWN"
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            status = status if type(status) is int and 100 <= status <= 599 else 0
             failed_day = day
             session._token = None
             calendar.clear()
             publish("AUTOMATIC_SESSION_CHECK_OR_CAPTURE_FAILED")
-            log.warning("REGIME_AUTO_SESSION_FAIL_CLOSED")
+            log.warning("REGIME_AUTO_SESSION_FAIL_CLOSED stage=%s http_status=%d", stage, status)
         await sleep(max(1, period-(asyncio.get_running_loop().time()-started)))
 
 
