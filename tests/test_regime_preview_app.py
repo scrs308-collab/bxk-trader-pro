@@ -26,7 +26,7 @@ class DedicatedPreviewTest(unittest.TestCase):
         app = self.app()
         routes = [r for entry in app.routes for r in (entry.original_router.routes if hasattr(entry, "original_router") else [entry])]
         self.assertEqual({r.path for r in routes},
-                         {"/health", "/", "/static/{filename}", "/api/regime-shadow/snapshot"})
+                         {"/health", "/", "/static/{filename}", "/api/regime-shadow/snapshot", "/api/regime/closing-pressure"})
         self.assertTrue(all(r.methods == {"GET"} for r in routes))
 
     def test_disabled_and_production(self):
@@ -36,10 +36,11 @@ class DedicatedPreviewTest(unittest.TestCase):
                 c.cookies.set(COOKIE, "good")
                 self.assertEqual(c.get("/").status_code, 404)
                 self.assertEqual(c.get("/api/regime-shadow/snapshot").status_code, 404)
+                self.assertEqual(c.get("/api/regime/closing-pressure").status_code, 404)
 
     def test_scope_and_private_assets(self):
         with TestClient(self.app()) as c:
-            paths = ["/", "/api/regime-shadow/snapshot", "/static/regime-shadow-chart.js"]
+            paths = ["/", "/api/regime-shadow/snapshot", "/static/regime-shadow-chart.js", "/api/regime/closing-pressure"]
             c.cookies.set("bxk_session", "good")
             for path in paths:
                 self.assertEqual(c.get(path).status_code, 401)
@@ -58,4 +59,6 @@ class DedicatedPreviewTest(unittest.TestCase):
             self.assertEqual(c.get(paths[2]).status_code, 200)
             self.assertEqual(c.get("/static/production-dashboard.html").status_code, 404)
             self.assertEqual(c.post(paths[1]).status_code, 405)
+            self.assertEqual(c.get(paths[3]).json(), {"status":"disabled"})
+            self.assertEqual(c.post(paths[3]).status_code, 405)
             self.assertEqual(c.post("/api/orders/submit").status_code, 404)
