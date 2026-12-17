@@ -63,7 +63,7 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self,*args): pass
             async def subscribe_candle(self,symbols,interval,*,start_time,extended_trading_hours):
                 self.calls.append((symbols,interval,start_time,extended_trading_hours))
-                symbol=symbols[0]+("{=1m}" if extended_trading_hours else "{=1m,tho=true}")
+                symbol=symbols[0]+("{=m}" if extended_trading_hours else "{=m,tho=true}")
                 for i in reversed(range(15)):
                     price=100 if i<10 else 105
                     self.events.append(SimpleNamespace(event_symbol=symbol,
