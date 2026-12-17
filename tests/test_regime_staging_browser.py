@@ -19,6 +19,7 @@ class StagingBrowserTest(unittest.TestCase):
         report=fixture()
         requests=[]
         unexpected=[]
+        closing_requests=[]
         with sync_playwright() as p:
             browser=p.chromium.launch(executable_path=CHROMIUM,headless=True,args=["--no-sandbox"])
             try:
@@ -38,6 +39,12 @@ class StagingBrowserTest(unittest.TestCase):
                     elif url=="http://bxk-shadow.test/api/regime-shadow/snapshot":
                         requests.append(route.request.method)
                         route.fulfill(content_type="application/json",headers={"X-BXK-Server-Time":report["as_of"]},body=json.dumps(report))
+                    elif url=="http://bxk-shadow.test/api/regime/closing-pressure":
+                        closing_requests.append(route.request.method)
+                        route.fulfill(content_type="application/json",body=json.dumps({
+                            "status":"observed","direction":"Upward pressure","session":"2026-12-17",
+                            "contract":"/ESH27:XCME","es_move":5.0,"es_volume":50,
+                            "captured_at":"2026-12-17T20:55:20Z"}))
                     else:
                         unexpected.append(url)
                         route.abort()
@@ -64,6 +71,12 @@ class StagingBrowserTest(unittest.TestCase):
                 page.wait_for_function("!document.getElementById('regime-shadow-panel').open", polling=100, timeout=5000)
                 page.wait_for_function("document.getElementById('regime-shadow-chart').report === null && document.getElementById('regime-shadow-chart').shadowRoot.getElementById('score').textContent === '—'",polling=100,timeout=5000)
                 self.assertEqual(requests,["GET","GET"])
+                self.assertEqual(closing_requests,[])
+                page.locator("#closing-pressure-panel > summary").click()
+                page.locator("#cp-live-headline").filter(has_text="Upward pressure").wait_for(timeout=5000)
+                self.assertEqual(closing_requests,["GET"])
+                self.assertIn("/ESH27:XCME",page.locator("#cp-live-result").inner_text())
+                self.assertIn("50",page.locator("#cp-live-result").inner_text())
                 self.assertEqual(errors,[])
                 self.assertEqual(unexpected,[])
             finally:
