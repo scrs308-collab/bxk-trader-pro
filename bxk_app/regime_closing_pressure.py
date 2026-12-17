@@ -3,6 +3,7 @@ import asyncio
 import math
 import re
 from datetime import timedelta
+from types import SimpleNamespace
 
 from bxk_app.regime_dxlink_capture import CandleSnapshotAssembler, _Series
 from bxk_app.regime_engine import ET
@@ -18,6 +19,17 @@ class ClosingAssembler(CandleSnapshotAssembler):
         self.event_count = 0
         self.max_events = 2000
         self.failed = False
+        # dxFeed normalizes unit aggregation "1m" to "m". Accept precisely
+        # these equivalent spellings, keeping the base and session identical.
+        self.aliases = {s.replace("{=1m", "{=m"):s for s in self.series}
+
+    def _accept(self, event):
+        symbol = getattr(event, "event_symbol", None)
+        if isinstance(symbol, str) and symbol in self.aliases:
+            event = SimpleNamespace(**{k:getattr(event,k,None) for k in
+                ("event_flags","index","time","open","high","low","close","volume")},
+                event_symbol=self.aliases[symbol])
+        super()._accept(event)
 
 
 def select_es(items, now, end):
