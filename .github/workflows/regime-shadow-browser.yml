@@ -59,6 +59,7 @@ jobs:
           export BXK_TEST_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           test -x "$BXK_TEST_CHROMIUM"
           python -m py_compile bxk_app/main.py
+          node --check static/closing-pressure-replay.js
           node --check static/regime-shadow-chart.js
           node --check static/regime-shadow-mount.js
           python -m unittest discover -s tests -p 'test_regime*.py' -v
