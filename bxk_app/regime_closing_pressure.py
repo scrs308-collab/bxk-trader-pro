@@ -93,10 +93,18 @@ def decision_time(window):
 
 
 async def capture_closing(*, window, clock, spx_mapping, resolve_es, permitted,
-                          streamer_factory, candle_type):
+                          streamer_factory, candle_type, preflight=False):
     cutoff = decision_time(window)
     now = utc(clock())
-    if cutoff is None or not cutoff+timedelta(seconds=10) <= now < cutoff+timedelta(minutes=2):
+    if cutoff is None:
+        return None
+    if preflight:
+        # Verify the same symbols and settled one-minute data before the
+        # actual decision window, without publishing any early direction.
+        if not utc(window.start)+timedelta(minutes=15,seconds=10) <= now < cutoff-timedelta(minutes=15):
+            return None
+        cutoff = (now-timedelta(seconds=10)).replace(second=0,microsecond=0)
+    elif not cutoff+timedelta(seconds=10) <= now < cutoff+timedelta(minutes=2):
         return None
     if (spx_mapping.event_symbol != spx_mapping.subscription+"{=5m,tho=true}"
             or any(c in spx_mapping.subscription for c in "{}")):
@@ -120,6 +128,8 @@ async def capture_closing(*, window, clock, spx_mapping, resolve_es, permitted,
             result = decide(assembler.series, spx, es, start)
         if await permitted() is not True or utc(clock()) >= cutoff+timedelta(minutes=2):
             raise PermissionError("Capture no longer current")
+    if preflight:
+        return {"status":"verified", "volume_available":result["es_volume"] is not None}
     return dict(result, contract=contract, status="observed",
                 session=cutoff.astimezone(ET).date().isoformat(),
                 captured_at=utc(clock()).isoformat(), decision_at=cutoff.isoformat())
