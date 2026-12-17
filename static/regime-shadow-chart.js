@@ -96,13 +96,13 @@ class BXKRegimeShadowChart extends HTMLElement {
  disconnectedCallback(){this.observer?.disconnect();clearInterval(this.timer);}
  clear(reason="Waiting for shadow snapshot.") {
    this.report=null;this.rows=[];this.$("session").replaceChildren();this.$("session").disabled=true;this.$("cursor").disabled=true;this.$("latest").disabled=true;
-   this.$("score").textContent="—";this.$("status").textContent="WAIT / NO DATA";this.$("status").style.color=colors["WAIT / NO DATA"];
+   this.$("score").textContent="—";this.$("status").textContent=reason.startsWith("MARKET CLOSED")?"MARKET CLOSED":"WAIT / NO DATA";this.$("status").style.color=colors["WAIT / NO DATA"];
    this.$("confirm").textContent=this.$("bar").textContent="—";this.$("metrics").replaceChildren();this.$("source").textContent="";this.$("parity").hidden=true;this.$("mode").textContent="No current data";this.$("reason").textContent=reason;this.draw([]);
  }
  // Host chooses historical display explicitly; shadow display enforces local freshness.
  // Delayed shadow responses are dropped. Invalid/new unavailable responses clear old information.
  setSnapshot(data,{mode="history",clock=null}={}){
-   if(!["history","shadow"].includes(mode)){this.clear("Unsupported display mode");return false;}
+   if(!["history","shadow","closed"].includes(mode)){this.clear("Unsupported display mode");return false;}
    if(mode!==this.mode){this.lastAsOf=-Infinity;this.follow=true;}
    this.mode=mode;
    let d;
@@ -110,7 +110,7 @@ class BXKRegimeShadowChart extends HTMLElement {
    catch{this.clear("Invalid snapshot; display cleared.");return false;}
    const asof=stamp(d.as_of);
    if(mode==="shadow"&&asof<this.lastAsOf)return false;
-   if(mode==="shadow"){
+   if(mode==="shadow"||mode==="closed"){
      // Accept time only from the authenticated response, not the PC wall clock.
      // Upper bound (server timestamp + entire request RTT + monotonic elapsed)
      // is deliberately conservative for expiration. No future tolerance.
@@ -123,6 +123,14 @@ class BXKRegimeShadowChart extends HTMLElement {
      this.clock={...clock};
    }
    if(!d.rows.length){this.lastAsOf=asof;this.clear(d.reason.replaceAll("_"," "));return true;}
+   if(mode==="closed"){
+     const review=d.session_review, tail=d.rows.at(-1), close=stamp(review?.close_at);
+     if(!review||typeof review.complete!=="boolean"||!num(close)||close>clock.serverMs||
+        clock.serverMs-close>7*86400000||tail.session_date!==review.session_date||
+        (review.complete?stamp(tail.bar_end)!==close:stamp(tail.bar_end)>=close)){
+       this.clear("Invalid closed session review.");return false;
+     }
+   }
    if(mode==="shadow"&&!this.isFresh(d)){this.clear("Stale or future snapshot; display cleared.");return false;}
    this.lastAsOf=asof;
    const oldDay=this.$("session").value, oldTime=this.rows[Number(this.$("cursor").value)]?.bar_start;
@@ -150,11 +158,11 @@ class BXKRegimeShadowChart extends HTMLElement {
    const end=Number(this.$("cursor").value), r=this.rows[end];if(!r)return;
    const visible=this.rows.slice(Math.max(0,end+1-Number(this.$("zoom").value)),end+1);
    const latest=r.snapshot_id===this.report.snapshot_id;
-   this.$("score").textContent=r.score===null?"—":r.score+"/100";this.$("status").textContent=r.regime;this.$("status").style.color=colors[r.regime];
+   this.$("score").textContent=r.score===null?"—":r.score+"/100";this.$("status").textContent=this.mode==="closed"?"MARKET CLOSED":r.regime;this.$("status").style.color=colors[r.regime];
    this.$("confirm").textContent=r.confirmation+" / "+this.report.config.confirm_bars;this.$("bar").textContent=labelTime(r.bar_end);
-   this.$("mode").textContent=this.mode==="history"?"HISTORICAL / OFFLINE":latest?"SHADOW · CURRENT SNAPSHOT":"SHADOW · HISTORICAL BAR";
-   this.$("reason").textContent=r.reasons.map(x=>x.replaceAll("_"," ")).join(" · ")||"No model warning";
-   this.$("source").textContent=this.report.source+" · Captured "+labelTime(this.report.captured_at)+" · Fixed 09:30 anchor · "+(this.report.technical_history==="POSTCLOSE_SPX"?"Post-close ADX/ATR history · ":"")+this.report.model_version;
+   this.$("mode").textContent=this.mode==="closed"?(this.report.session_review.complete?"CLOSED SESSION · HISTORICAL ONLY":"INCOMPLETE CLOSED SESSION · FINAL BAR MISSING"):this.mode==="history"?"HISTORICAL / OFFLINE":latest?"SHADOW · CURRENT SNAPSHOT":"SHADOW · HISTORICAL BAR";
+   this.$("reason").textContent=(this.mode==="closed"?r.regime+" · ":"")+(r.reasons.map(x=>x.replaceAll("_"," ")).join(" · ")||"No model warning");
+   this.$("source").textContent=this.report.source+" · Candle "+labelTime(r.bar_start)+" – "+labelTime(r.bar_end)+" · Captured "+labelTime(this.report.captured_at)+" · Fixed 09:30 anchor · "+(this.report.technical_history==="POSTCLOSE_SPX"?"Post-close ADX/ATR history · ":"")+this.report.model_version;
    this.$("metrics").replaceChildren(...metrics.map(([name,k])=>{const el=document.createElement("div"),a=document.createElement("small"),b=document.createElement("strong");el.className="metric";a.textContent=name;b.textContent=k==="vol_change_15m"?volText(r.metrics[k]):k==="opening_em_used"&&num(r.metrics[k])?fmt(r.metrics[k]*100,1)+"%":fmt(r.metrics[k]);el.append(a,b);return el;}));
    const d=r.parity_diagnostics;
    const time=v=>num(stamp(v))?clockFmt.format(stamp(v))+" ET":"—";
@@ -194,3 +202,4 @@ BXKRegimeShadowChart.priceBounds = priceBounds;
 BXKRegimeShadowChart.volText = volText;
 if(!customElements.get("bxk-regime-shadow-chart"))customElements.define("bxk-regime-shadow-chart",BXKRegimeShadowChart);
 })();
+
