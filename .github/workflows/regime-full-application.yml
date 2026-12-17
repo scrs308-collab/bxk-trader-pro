@@ -7,6 +7,7 @@ on:
       - feature/regime-em-vix1d-parity
       - feature/regime-auto-session-renewal
       - feature/regime-closing-pressure-live
+      - feature/regime-session-close-retention
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   full-app:
-    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal' || github.ref == 'refs/heads/feature/regime-closing-pressure-live'
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal' || github.ref == 'refs/heads/feature/regime-closing-pressure-live' || github.ref == 'refs/heads/feature/regime-session-close-retention'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -34,3 +35,4 @@ jobs:
           BXK_TEST_SDK_VERSION: "13.2.3"
           BXK_TEST_FULL_APP: "1"
         run: python -m pytest -q --tb=short
+
