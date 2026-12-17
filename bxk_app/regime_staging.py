@@ -16,6 +16,13 @@ PANEL = '''
 </details>
 <details id="closing-pressure-panel" data-owner-only="true" style="margin:16px 0;">
   <summary style="cursor:pointer;font-weight:700;padding:10px 0">SPX Closing Pressure · Experimental replay</summary>
+  <div style="margin:8px 0 14px;padding:12px 16px;border:1px solid currentColor;border-radius:8px;background:#111c28;color:#e5ecf5">
+    <p style="margin:0 0 4px;">Live observation · 3:55 p.m. ET</p>
+    <div role="status" aria-live="polite">
+      <p style="margin:0;font-size:1.6rem;font-weight:750" id="cp-live-headline">Checking feed…</p>
+      <p id="cp-live-result" style="margin:4px 0 0;">Waiting for server status.</p>
+    </div>
+  </div>
   <div style="margin:8px 0 14px;padding:12px 16px;border:1px solid currentColor;border-radius:8px;">
     <p style="margin:0 0 4px;">Historical replay · 3:55 p.m. ET</p>
     <div role="status" aria-live="polite" aria-atomic="true">
@@ -23,7 +30,7 @@ PANEL = '''
       <p id="cp-result" style="margin:4px 0 0;">Select both CSVs and a session date.</p>
     </div>
   </div>
-  <p>Live signal unavailable. Replay 3:55 p.m. ET on a full trading day with 1-minute TradingView exports. Use SPX and ES; include ES Volume for context. ES1! roll periods can distort the volume comparison.</p>
+  <p>Replay 3:55 p.m. ET on a full trading day with 1-minute TradingView exports. Use SPX and ES; include ES Volume for context. ES1! roll periods can distort the volume comparison.</p>
   <p>Your files stay in this browser. Research only; does not affect orders or trade rules.</p>
   <p><label>SPX CSV <input type="file" accept=".csv,text/csv" id="cp-spx"></label></p>
   <p><label>ES CSV <input type="file" accept=".csv,text/csv" id="cp-es"></label></p>
@@ -78,6 +85,8 @@ class StagingShadowRuntime:
         self.settings=settings
         self.owner_dependency=owner_dependency
         self.cache=ShadowSnapshotCache(settings.owner_user_id,**({"clock":clock} if clock else {}))
+        self.closing_enabled=False
+        self.closing_observation=None
         self.worker=ShadowRefreshWorker(cache=self.cache,owner_user_id=settings.owner_user_id,enabled=True)
 
     def require_scoped_owner(self, request):
@@ -88,6 +97,31 @@ class StagingShadowRuntime:
             raise HTTPException(403,"Staging owner access required",
                                 headers={"Cache-Control":"no-store"})
         return owner
+
+    def closing_status(self):
+        from datetime import timedelta
+        from bxk_app.regime_engine import ET
+        from bxk_app.regime_cash_calendar import scheduled_window
+        from bxk_app.regime_closing_pressure import decision_time
+        now = utc(self.cache.clock())
+        day = now.astimezone(ET).date()
+        if not self.closing_enabled:
+            return {"status":"disabled"}
+        try:
+            window = scheduled_window(day)
+        except CalendarUnavailable:
+            return {"status":"unavailable"}
+        cutoff = decision_time(window) if window else None
+        if cutoff is None:
+            return {"status":"no_session"}
+        result = self.closing_observation
+        if result and result.get("session") == day.isoformat():
+            return dict(result)
+        if now < cutoff:
+            return {"status":"waiting", "session":day.isoformat()}
+        if now < cutoff+timedelta(minutes=2):
+            return {"status":"capturing", "session":day.isoformat()}
+        return {"status":"unavailable", "session":day.isoformat()}
 
     def router(self):
         from fastapi import Request
