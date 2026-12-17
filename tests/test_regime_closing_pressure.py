@@ -68,14 +68,14 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
                     price=100 if i<10 else 105
                     self.events.append(SimpleNamespace(event_symbol=symbol,
                         event_flags=SNAPSHOT_BEGIN if i==14 else SNAPSHOT_END if i==0 else 0,
-                        index=i,time=int((START+timedelta(minutes=i)).timestamp()*1000),
+                        index=i,time=int((start_time+timedelta(minutes=i)).timestamp()*1000),
                         open=price,high=price+1,low=price-1,close=price,volume=10))
             async def get_event(self,kind): return self.events.pop(0)
         f=Fake()
         async def allowed(): return True
         async def resolve(now,end): return "/ESH27:XCME"
         now=END-timedelta(minutes=5)+timedelta(seconds=10)
-        args=dict(window=SimpleNamespace(end=END),spx_mapping=CandleSymbol("SPX","SPX","SPX{=5m,tho=true}"),
+        args=dict(window=SimpleNamespace(start=START-timedelta(hours=6),end=END),spx_mapping=CandleSymbol("SPX","SPX","SPX{=5m,tho=true}"),
                   resolve_es=resolve,permitted=allowed,streamer_factory=lambda:f,candle_type=object)
         self.assertIsNone(await capture_closing(clock=lambda:now-timedelta(seconds=11),**args))
         self.assertEqual(f.calls,[])
@@ -86,3 +86,6 @@ class CaptureTest(unittest.IsolatedAsyncioTestCase):
                                  (["/ESH27:XCME"],"1m",START,True)])
         self.assertEqual(r["es_volume"],50)
         self.assertIsNone(await capture_closing(clock=lambda:now+timedelta(minutes=2),**args))
+
+        check = await capture_closing(clock=lambda:now-timedelta(minutes=30),preflight=True,**args)
+        self.assertEqual(check,{"status":"verified","volume_available":True})
