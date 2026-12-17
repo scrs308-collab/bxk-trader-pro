@@ -170,7 +170,7 @@ def eligible_bar_starts(sessions, captured_at, *, close_delay_seconds=10):
 async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbols,
                                   sessions, permission_check, calendar_verified=False,
                                   event_dates=frozenset(), timeout_seconds=20,
-                                  max_events=12000, postclose=False, clock=lambda: datetime.now(timezone.utc)):
+                                  max_events=12000, postclose=False, final_capture=False, clock=lambda: datetime.now(timezone.utc)):
     """Acquire one independent history snapshot and build observation-only JSON.
 
     permission_check is an async callback for the separately verified owner's
@@ -193,7 +193,12 @@ async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbol
             or any(utc(prev.end) >= utc(cur.start) for prev, cur in zip(windows, windows[1:]))):
         return unavailable("INSUFFICIENT_OR_INVALID_SESSION_HISTORY", started)
     active = next((w for w in windows if utc(w.start) <= started < utc(w.end)), None)
-    if active is None:
+    if final_capture:
+        active=windows[-1]
+        end=utc(active.end)
+        if not end+timedelta(seconds=10)<=started<end+timedelta(minutes=2):
+            return unavailable("FINAL_CAPTURE_WINDOW_CLOSED",started)
+    elif active is None:
         return unavailable("MARKET_CLOSED", started)
     if any(utc(w.start) > started for w in windows):
         return unavailable("FUTURE_SESSION_WINDOW", started)
@@ -204,7 +209,7 @@ async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbol
         raise ValueError("Invalid capture timeout")
     try:
         try:
-            technical_starts=postclose_starts(windows,started-timedelta(seconds=10)) if postclose else ()
+            technical_starts=postclose_starts(windows[:-1] if final_capture else windows,started-timedelta(seconds=10)) if postclose else ()
             assembler = CandleSnapshotAssembler(symbols, max_events=max_events,postclose=postclose)
         except ValueError as exc:
             return unavailable(str(exc) if str(exc).startswith("POSTCLOSE_") else "CANDLE_MAPPING_INVALID",started)
@@ -225,10 +230,11 @@ async def capture_shadow_snapshot(*, streamer_factory, candle_event_type, symbol
             if await permission_check() is not True:
                 return unavailable("DATA_ENTITLEMENT_UNVERIFIED", utc(clock()))
         return build_shadow_snapshot(batch, windows, as_of=utc(clock()),
-                                     event_dates=event_dates)
+                                     event_dates=event_dates,final_capture=final_capture)
     except TimeoutError:
         return unavailable("CANDLE_CAPTURE_TIMEOUT", utc(clock()))
     except CaptureRejected as exc:
         return unavailable(str(exc), utc(clock()))
     except Exception:
         return unavailable("CANDLE_CAPTURE_FAILED", utc(clock()))
+
