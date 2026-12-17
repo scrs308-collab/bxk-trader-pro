@@ -237,12 +237,14 @@ class ProviderCalendar:
 
 
 async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer_type,
-                         candle_type, clock, period, postclose, sleep=asyncio.sleep):
+                         candle_type, clock, period, postclose, sleep=asyncio.sleep,
+                         closing_resolver=None):
     """One loop, one capture at a time. On failure stop until next ET day."""
     log = logging.getLogger("uvicorn.error")
     failed_day = None
     active_day = None
     attempts = 0
+    closing_day = None
 
     def publish(reason):
         runtime.cache.publish(owner, unavailable(reason, utc(clock())))
@@ -304,6 +306,27 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
                 raise CalendarUnavailable("CAPTURE_UNAVAILABLE")
             if attempts == 1:
                 log.info("REGIME_AUTO_SESSION_FIRST_CAPTURE_OK")
+            # Independent, bounded, one attempt per cash session.
+            if closing_resolver is not None and closing_day != day:
+                from bxk_app.regime_closing_pressure import capture_closing, decision_time
+                cutoff = decision_time(window)
+                n = utc(clock())
+                if cutoff is not None and cutoff+timedelta(seconds=10) <= n < cutoff+timedelta(minutes=2):
+                    closing_day = day
+                    try:
+                        result_closing = await capture_closing(window=window, clock=clock,
+                            spx_mapping=next(s for s in symbols if s.canonical == "SPX"),
+                            resolve_es=closing_resolver, permitted=permitted,
+                            streamer_factory=lambda: streamer_type(session), candle_type=candle_type)
+                        if result_closing is None:
+                            raise ValueError("Closing window elapsed")
+                        runtime.closing_observation = result_closing
+                        log.info("REGIME_CLOSING_CAPTURE_OK")
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        runtime.closing_observation = {"status":"unavailable", "session":day.isoformat()}
+                        log.warning("REGIME_CLOSING_CAPTURE_UNAVAILABLE")
             if attempts >= 390:
                 failed_day = day
         except asyncio.CancelledError:
@@ -403,17 +426,41 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
         from tastytrade.dxfeed import Candle
         candle_type = Candle
 
+    closing = env.get("BXK_REGIME_CLOSING_LIVE_ENABLED", "false")
+    closing_enabled = (closing == "true" and automatic and trial == "false"
+                       and env.get("BXK_REGIME_CLOSING_ENTITLEMENT_VERIFIED") == "true")
+
+    async def closing_resolver(now, end):
+        # Dedicated exact GET only, no account/option/order endpoints.
+        from bxk_app.regime_closing_pressure import select_es
+        factory = client_factory
+        if factory is None:
+            from httpx2 import AsyncClient
+            factory = AsyncClient
+        async with factory(timeout=8, follow_redirects=False, trust_env=False,
+                           headers={"User-Agent":USER_AGENT}) as client:
+            data = await _read_access(client, env["BXK_REGIME_FEED_CLIENT_SECRET"],
+                                      env["BXK_REGIME_FEED_REFRESH_TOKEN"])
+            response = await client.get(BASE+"/instruments/futures",
+                params={"product-code[]":"ES", "only-active-futures":"true"},
+                headers={"Authorization":"Bearer "+data["access_token"]})
+            response.raise_for_status()
+            return select_es(response.json()["data"]["items"], now, end)
+
     async def run(runtime):
         if runtime.cache.owner_user_id != owner:
             raise PermissionError("Feed owner mismatch")
 
         if automatic:
+            if closing_enabled:
+                runtime.closing_enabled = True
             calendar = ProviderCalendar(secret=env.get("BXK_REGIME_FEED_CLIENT_SECRET"),
                 refresh=env.get("BXK_REGIME_FEED_REFRESH_TOKEN"), clock=clock,
                 client_factory=client_factory)
             await _run_automatic(runtime, owner=owner, session=session, calendar=calendar,
                 symbols=symbols, streamer_type=streamer_type, candle_type=candle_type,
-                clock=clock, period=period, postclose=postclose)
+                clock=clock, period=period, postclose=postclose,
+                closing_resolver=closing_resolver if closing_enabled else None)
             return
 
         async def permitted():
