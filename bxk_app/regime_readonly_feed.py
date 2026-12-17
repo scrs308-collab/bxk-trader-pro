@@ -6,11 +6,12 @@ read-only grant, entitlement, exact quote URL/symbols and cash-session review.
 """
 import asyncio
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from bxk_app.regime_cash_calendar import CALENDAR_VERSION, CalendarReview, scheduled_window
+from bxk_app.regime_cash_calendar import CALENDAR_VERSION, CalendarReview, CalendarUnavailable, ProviderCalendarReview, scheduled_history, scheduled_window
 from bxk_app.regime_dxlink_capture import CandleSymbol
 from bxk_app.regime_engine import ET
 from bxk_app.regime_preview_boundary import hosted_boundary
@@ -37,6 +38,21 @@ def _safe_quote_url(value):
         return False
 
 
+async def _read_access(client, secret, refresh):
+    token = await client.post(BASE + "/oauth/token", json={
+        "grant_type": "refresh_token", "refresh_token": refresh,
+        "client_secret": secret, "scope": "read"})
+    token.raise_for_status()
+    data = token.json()
+    if (not isinstance(data, dict) or
+            str(data.get("token_type", "")).lower() != "bearer" or
+            not isinstance(data.get("access_token"), str) or
+            not data["access_token"] or
+            ("scope" in data and data["scope"] != "read")):
+        raise PermissionError("Read-only token not verified")
+    return data
+
+
 async def _request_quote(*, secret, refresh, client_factory=None):
     """Two fixed REST calls. Never return or log the OAuth access token."""
     if not secret or not refresh:
@@ -46,17 +62,7 @@ async def _request_quote(*, secret, refresh, client_factory=None):
         client_factory = AsyncClient
     async with client_factory(timeout=8, follow_redirects=False,
                               trust_env=False, headers={"User-Agent": USER_AGENT}) as client:
-        token = await client.post(BASE + "/oauth/token", json={
-            "grant_type": "refresh_token", "refresh_token": refresh,
-            "client_secret": secret, "scope": "read"})
-        token.raise_for_status()
-        data = token.json()
-        if (not isinstance(data, dict) or
-                str(data.get("token_type", "")).lower() != "bearer" or
-                not isinstance(data.get("access_token"), str) or
-                not data["access_token"] or
-                ("scope" in data and data["scope"] != "read")):
-            raise PermissionError("Read-only token not verified")
+        data = await _read_access(client, secret, refresh)
         response = await client.get(BASE + "/api-quote-tokens",
                     headers={"Authorization": "Bearer " + data["access_token"]})
         response.raise_for_status()
@@ -158,11 +164,147 @@ class RenewableQuoteSession:
 
 
 
+class ProviderCalendar:
+    """Only two fixed read-only market-session endpoints; no trading client."""
+    def __init__(self, *, secret, refresh, clock, client_factory=None):
+        self._secret, self._refresh, self._clock = secret, refresh, clock
+        if client_factory is None:
+            from httpx2 import AsyncClient
+            client_factory = AsyncClient
+        self._factory = client_factory
+        self.clear()
+
+    def clear(self):
+        self._access = self._access_at = self._history = None
+
+    @staticmethod
+    def _bounds(row):
+        if not isinstance(row, dict) or row.get("instrument-collection") != "Equity":
+            raise CalendarUnavailable("PROVIDER_CALENDAR_MISMATCH")
+        return _stamp(row["open-at"]), _stamp(row["close-at"])
+
+    async def review(self):
+        now = utc(self._clock())
+        windows = scheduled_history(now)
+        expected = tuple((utc(w.start), utc(w.end)) for w in windows)
+        async with self._factory(timeout=8, follow_redirects=False,
+                                 trust_env=False, headers={"User-Agent": USER_AGENT}) as client:
+            # OAuth access tokens expire after 15 minutes; refresh early.
+            if (self._access is None or not self._access_at <= now
+                    < self._access_at + timedelta(minutes=10)):
+                self._access = None
+                data = await _read_access(client, self._secret, self._refresh)
+                self._access = data["access_token"]
+                self._access_at = now
+            headers = {"Authorization": "Bearer " + self._access}
+            if self._history != expected:
+                response = await client.get(BASE + "/market-time/sessions", headers=headers,
+                    params={"instrument-collection": "Equity",
+                            "from-date": windows[0].start.astimezone(ET).date().isoformat(),
+                            "to-date": windows[-1].start.astimezone(ET).date().isoformat()})
+                response.raise_for_status()
+                items = response.json()["data"]["items"]
+                if not isinstance(items, list) or tuple(sorted(self._bounds(x) for x in items)) != expected:
+                    raise CalendarUnavailable("PROVIDER_CALENDAR_MISMATCH")
+                self._history = expected
+            response = await client.get(BASE + "/market-time/equities/sessions/current", headers=headers)
+            response.raise_for_status()
+            current = response.json()["data"]
+            if (self._bounds(current) != expected[-1] or current.get("state") != "Open"
+                    or self._bounds(current["previous-session"]) != expected[-2]):
+                raise CalendarUnavailable("PROVIDER_MARKET_NOT_VERIFIED_OPEN")
+        checked = utc(self._clock())
+        if scheduled_history(checked) != windows or checked-now > timedelta(seconds=60):
+            raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_STALE")
+        return ProviderCalendarReview(CALENDAR_VERSION, now, windows)
+
+
+async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer_type,
+                         candle_type, clock, period, postclose, sleep=asyncio.sleep):
+    """One loop, one capture at a time. On failure stop until next ET day."""
+    log = logging.getLogger("uvicorn.error")
+    failed_day = None
+    active_day = None
+    attempts = 0
+
+    def publish(reason):
+        runtime.cache.publish(owner, unavailable(reason, utc(clock())))
+
+    while True:
+        now = utc(clock())
+        day = now.astimezone(ET).date()
+        try:
+            window = scheduled_window(day)
+        except CalendarUnavailable:
+            publish("CALENDAR_DATE_OUT_OF_RANGE")
+            log.warning("REGIME_AUTO_CALENDAR_EXPIRED")
+            return
+        in_window = window is not None and utc(window.start) <= now < utc(window.end)
+        if not in_window or failed_day == day:
+            if active_day is not None:
+                session._token = None
+                calendar.clear()
+                log.info("REGIME_AUTO_SESSION_STOPPED")
+                active_day = None
+                if failed_day != day:
+                    publish("MARKET_CLOSED")
+            await sleep(60)
+            continue
+        remaining = (utc(window.start)+timedelta(minutes=5, seconds=10)-now).total_seconds()
+        if remaining > 0:
+            await sleep(min(60, remaining))
+            continue
+        # No new capture inside the final 30 seconds, including SDK cleanup.
+        if utc(window.end)-now <= timedelta(seconds=30):
+            await sleep(max(1, (utc(window.end)-now).total_seconds()))
+            continue
+        if active_day != day:
+            session._token = None
+            calendar.clear()
+            active_day, attempts = day, 0
+        started = asyncio.get_running_loop().time()
+        try:
+            review = await calendar.review()
+
+            async def permitted():
+                n = utc(clock())
+                return (review.valid(n) and n.astimezone(ET).date() == day
+                        and utc(window.start) <= n < utc(window.end))
+
+            if not await permitted():
+                raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_STALE")
+            if utc(window.end)-utc(clock()) <= timedelta(seconds=20):
+                await sleep(max(1, (utc(window.end)-utc(clock())).total_seconds()))
+                continue
+            result = await runtime.refresh_once(review=review, permission_check=permitted,
+                streamer_factory=lambda: streamer_type(session), candle_event_type=candle_type,
+                symbols=symbols, postclose=postclose)
+            attempts += 1
+            if not result.get("rows"):
+                raise CalendarUnavailable("CAPTURE_UNAVAILABLE")
+            if attempts == 1:
+                log.info("REGIME_AUTO_SESSION_FIRST_CAPTURE_OK")
+            if attempts >= 390:
+                failed_day = day
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # No error bodies, tokens, provider payloads or identities in logs.
+            failed_day = day
+            session._token = None
+            calendar.clear()
+            publish("AUTOMATIC_SESSION_CHECK_OR_CAPTURE_FAILED")
+            log.warning("REGIME_AUTO_SESSION_FAIL_CLOSED")
+        await sleep(max(1, period-(asyncio.get_running_loop().time()-started)))
+
+
 def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.utc),
                       client_factory=None, streamer_type=None, candle_type=None):
     """No calls at construction; default disabled, fail unavailable on bad settings.
 
-    Review expires at ET midnight or 12h. Data acquisition is never initiated
+    Manual review expires at ET midnight or 12h. Automatic mode requires a
+    fresh provider calendar check and sleeps outside the verified cash window.
+    Data acquisition is never initiated
     from an HTTP request. A single process runs one bounded capture every
     explicitly reviewed period during a verified cash session. Trial up to
     three captures; renewable mode up to 390. Stop on any failed capture.
@@ -176,7 +318,13 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
     owner = owner_uuid(env.get("BXK_REGIME_SHADOW_OWNER_UUID"))
     if owner is None:
         raise ValueError("Owner scope required")
-    review = CalendarReview(CALENDAR_VERSION, _stamp(env["BXK_REGIME_FEED_REVIEWED_AT"]), True)
+    automatic = env.get("BXK_REGIME_FEED_AUTO_SESSION", "false")
+    if automatic not in ("true", "false"):
+        raise ValueError("Explicit automatic session setting required")
+    automatic = automatic == "true"
+    if automatic and env.get("BXK_REGIME_FEED_TRIAL_ONLY") != "false":
+        raise ValueError("Automatic sessions require dedicated renewable mode")
+    review = None if automatic else CalendarReview(CALENDAR_VERSION, _stamp(env["BXK_REGIME_FEED_REVIEWED_AT"]), True)
     period = int(env["BXK_REGIME_FEED_PERIOD_SECONDS"])
     if not 30 <= period <= 60:
         raise ValueError("Explicit reviewed refresh interval required")
@@ -230,6 +378,15 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
     async def run(runtime):
         if runtime.cache.owner_user_id != owner:
             raise PermissionError("Feed owner mismatch")
+
+        if automatic:
+            calendar = ProviderCalendar(secret=env.get("BXK_REGIME_FEED_CLIENT_SECRET"),
+                refresh=env.get("BXK_REGIME_FEED_REFRESH_TOKEN"), clock=clock,
+                client_factory=client_factory)
+            await _run_automatic(runtime, owner=owner, session=session, calendar=calendar,
+                symbols=symbols, streamer_type=streamer_type, candle_type=candle_type,
+                clock=clock, period=period, postclose=postclose)
+            return
 
         async def permitted():
             now = utc(clock())
