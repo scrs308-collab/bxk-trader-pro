@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from bxk_app.regime_cash_calendar import CALENDAR_VERSION, CalendarReview, CalendarUnavailable, ProviderCalendarReview, scheduled_history, scheduled_window
+from bxk_app.regime_cash_calendar import CALENDAR_VERSION, CalendarReview, CalendarUnavailable, ProviderCalendarReview, scheduled_history, scheduled_window, final_window
 from bxk_app.regime_dxlink_capture import CandleSymbol
 from bxk_app.regime_engine import ET
 from bxk_app.regime_preview_boundary import hosted_boundary
@@ -184,10 +184,11 @@ class ProviderCalendar:
             raise CalendarUnavailable("PROVIDER_CALENDAR_MISMATCH")
         return _stamp(row["open-at"]), _stamp(row["close-at"])
 
-    async def review(self):
+    async def review(self, *, final_capture=False):
         self.failure_stage = "LOCAL_CALENDAR"
         now = utc(self._clock())
-        windows = scheduled_history(now)
+        reference = utc(final_window(now).end)-timedelta(seconds=1) if final_capture else now
+        windows = scheduled_history(reference)
         expected = tuple((utc(w.start), utc(w.end)) for w in windows)
         async with self._factory(timeout=8, follow_redirects=False,
                                  trust_env=False, headers={"User-Agent": USER_AGENT}) as client:
@@ -217,7 +218,7 @@ class ProviderCalendar:
                 actual = tuple(sorted(self._bounds(x) for x in items))
                 if actual != expected:
                     extended = tuple((utc(w.start), utc(w.end)) for w in
-                                     scheduled_history(now, session_count=len(windows)+1))
+                                     scheduled_history(reference, session_count=len(windows)+1))
                     if actual != extended:
                         raise CalendarUnavailable("PROVIDER_CALENDAR_MISMATCH")
                 self._history = expected
@@ -225,12 +226,22 @@ class ProviderCalendar:
             response = await client.get(BASE + "/market-time/equities/sessions/current", headers=headers)
             response.raise_for_status()
             current = response.json()["data"]
-            if (self._bounds(current) != expected[-1] or current.get("state") != "Open"
-                    or self._bounds(current["previous-session"]) != expected[-2]):
+            bounds = self._bounds(current)
+            previous = self._bounds(current["previous-session"])
+            if final_capture:
+                # A provider may retain the ended cash session or advance to
+                # the next scheduled one. Never accept a different close.
+                if not ((bounds == expected[-1] and previous == expected[-2]
+                         and current.get("state") == "Closed")
+                        or (previous == expected[-1] and bounds[0] >= expected[-1][1]
+                            and current.get("state") in ("Closed", "Open"))):
+                    raise CalendarUnavailable("PROVIDER_MARKET_CLOSE_UNVERIFIED")
+            elif bounds != expected[-1] or current.get("state") != "Open" or previous != expected[-2]:
                 raise CalendarUnavailable("PROVIDER_MARKET_NOT_VERIFIED_OPEN")
         self.failure_stage = "CALENDAR_FRESHNESS"
         checked = utc(self._clock())
-        if scheduled_history(checked) != windows or checked-now > timedelta(seconds=60):
+        if (scheduled_history(utc(final_window(checked).end)-timedelta(seconds=1) if final_capture else checked) != windows
+                or checked-now > timedelta(seconds=60)):
             raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_STALE")
         self.failure_stage = "VERIFIED"
         return ProviderCalendarReview(CALENDAR_VERSION, now, windows)
@@ -238,7 +249,7 @@ class ProviderCalendar:
 
 async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer_type,
                          candle_type, clock, period, postclose, sleep=asyncio.sleep,
-                         closing_resolver=None):
+                         closing_resolver=None, finalize=False):
     """One loop, one capture at a time. On failure stop until next ET day."""
     log = logging.getLogger("uvicorn.error")
     failed_day = None
@@ -246,6 +257,8 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
     attempts = 0
     closing_day = None
     closing_preflight_day = None
+    aligned_day = None
+    finalized_day = None
 
     def publish(reason):
         runtime.cache.publish(owner, unavailable(reason, utc(clock())))
@@ -260,6 +273,35 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
             log.warning("REGIME_AUTO_CALENDAR_EXPIRED")
             return
         in_window = window is not None and utc(window.start) <= now < utc(window.end)
+        if finalize and aligned_day == day and finalized_day != day and window is not None and now >= utc(window.end):
+            if now < utc(window.end)+timedelta(seconds=10):
+                await sleep((utc(window.end)+timedelta(seconds=10)-now).total_seconds())
+                continue
+            if failed_day != day and now < utc(window.end)+timedelta(minutes=2):
+                try:
+                    review = await calendar.review(final_capture=True)
+                    async def final_permitted():
+                        n = utc(clock())
+                        try:
+                            return review.valid(n) and final_window(n) == window
+                        except CalendarUnavailable:
+                            return False
+                    result = await runtime.refresh_once(review=review, permission_check=final_permitted,
+                        streamer_factory=lambda: streamer_type(session), candle_event_type=candle_type,
+                        symbols=symbols, postclose=postclose, final_capture=True)
+                    if not result.get("rows"):
+                        raise CalendarUnavailable("FINAL_CAPTURE_UNAVAILABLE")
+                    observation = runtime.closing_observation
+                    if observation and observation.get("status") == "observed" and observation.get("session") == day.isoformat():
+                        price = result["rows"][-1]["ohlc"]["close"]
+                        runtime.closing_observation = dict(observation, outcome=price-observation["spx_close"], close_price=price)
+                    log.info("REGIME_FINAL_CAPTURE_OK")
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.warning("REGIME_FINAL_CAPTURE_UNAVAILABLE")
+            runtime.cache.finish_session(owner, window, runtime.closing_observation)
+            finalized_day = day
         if not in_window or failed_day == day:
             if active_day is not None:
                 session._token = None
@@ -282,6 +324,14 @@ async def _run_automatic(runtime, *, owner, session, calendar, symbols, streamer
             session._token = None
             calendar.clear()
             active_day, attempts = day, 0
+        if finalize and aligned_day != day:
+            aligned_day = day
+            target = now.replace(second=10, microsecond=0)
+            if target < now-timedelta(seconds=5):
+                target += timedelta(minutes=1)
+            if target > now:
+                await sleep((target-now).total_seconds())
+                continue
         started = asyncio.get_running_loop().time()
         stage = "CALENDAR"
         try:
@@ -471,6 +521,10 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
             raise PermissionError("Feed owner mismatch")
 
         if automatic:
+            finalize = env.get("BXK_REGIME_SESSION_REVIEW_ENABLED") == "true"
+            if finalize:
+                runtime.cache.enable_review(database_url)
+                runtime.closing_observation = runtime.cache.retained_observation()
             if closing_enabled:
                 runtime.closing_enabled = True
             calendar = ProviderCalendar(secret=env.get("BXK_REGIME_FEED_CLIENT_SECRET"),
@@ -479,7 +533,7 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
             await _run_automatic(runtime, owner=owner, session=session, calendar=calendar,
                 symbols=symbols, streamer_type=streamer_type, candle_type=candle_type,
                 clock=clock, period=period, postclose=postclose,
-                closing_resolver=closing_resolver if closing_enabled else None)
+                closing_resolver=closing_resolver if closing_enabled else None, finalize=finalize)
             return
 
         async def permitted():
@@ -514,3 +568,4 @@ def build_feed_runner(env, database_url, *, clock=lambda: datetime.now(timezone.
             elapsed = asyncio.get_running_loop().time()-started
             await asyncio.sleep(max(1, period-elapsed))
     return run
+
