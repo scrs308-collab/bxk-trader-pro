@@ -5,6 +5,7 @@ on:
       - feature/regime-v2-phase1
       - feature/regime-adx-atr-postclose
       - feature/regime-em-vix1d-parity
+      - feature/regime-auto-session-renewal
     paths:
       - '.github/workflows/regime-shadow-browser.yml'
       - 'bxk_app/regime_*.py'
@@ -29,7 +30,7 @@ permissions:
 
 jobs:
   isolated-chart-tests:
-    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity'
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
