@@ -7,6 +7,7 @@ on:
       - feature/regime-em-vix1d-parity
       - feature/regime-auto-session-renewal
       - feature/regime-closing-pressure-live
+      - feature/regime-session-close-retention
     paths:
       - '.github/workflows/regime-shadow-browser.yml'
       - 'bxk_app/regime_*.py'
@@ -32,7 +33,7 @@ permissions:
 
 jobs:
   isolated-chart-tests:
-    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal' || github.ref == 'refs/heads/feature/regime-closing-pressure-live'
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal' || github.ref == 'refs/heads/feature/regime-closing-pressure-live' || github.ref == 'refs/heads/feature/regime-session-close-retention'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -71,3 +72,4 @@ jobs:
           path: ${{ runner.temp }}/regime-chart-screenshots
           if-no-files-found: ignore
           retention-days: 3
+
