@@ -27,7 +27,7 @@ function start(chart, {fetcher=window.fetch.bind(window), periodMs=15000, timeou
      const serverMs=typeof raw==="string"&&/(?:Z|[+-]\d{2}:\d{2})$/.test(raw)?Date.parse(raw):NaN;
      if(!Number.isFinite(serverMs)||!Number.isFinite(elapsed)||elapsed<0||elapsed>timeoutMs)
        throw Error("Unverified server clock");
-     chart.setSnapshot(data,{mode:"shadow",clock:{serverMs,received,uncertaintyMs:elapsed}});
+     chart.setSnapshot(data,{mode:data.session_review?"closed":"shadow",clock:{serverMs,received,uncertaintyMs:elapsed}});
    }catch{
      if(running&&id===generation)chart.clear("Shadow request unavailable; waiting for refresh.");
    }finally{
@@ -48,3 +48,4 @@ function start(chart, {fetcher=window.fetch.bind(window), periodMs=15000, timeou
 }
 window.BXKRegimeShadowHost=Object.freeze({start});
 })();
+
