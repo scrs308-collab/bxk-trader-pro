@@ -94,7 +94,7 @@ def unavailable(reason,as_of):
             "as_of":utc(as_of).isoformat(),"snapshot_id":None,"score":None,"rows":[]}
 
 
-def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), event_dates=frozenset(), close_delay_seconds=10):
+def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), event_dates=frozenset(), close_delay_seconds=10, final_capture=False):
     """Strict full-session backfill, exact timestamp match across all feeds.
 
     Caller supplies the calendar and access policy. This function never
@@ -144,7 +144,12 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
         return unavailable("MISSING_SYNCHRONIZED_CANDLES",now)
     latest=max(expected)+FIVE
     active=next((w for w in windows if utc(w.start)<=now<utc(w.end)),None)
-    if active is None:
+    if final_capture:
+        active=windows[-1]
+        end=utc(active.end)
+        if not end+timedelta(seconds=close_delay_seconds)<=captured<=now<end+timedelta(minutes=2) or latest!=end:
+            return unavailable("FINAL_CAPTURE_WINDOW_CLOSED_OR_INCOMPLETE",now)
+    elif active is None:
         return unavailable("MARKET_CLOSED",now)
     if latest<=utc(active.start):
         return unavailable("NO_CONFIRMED_CURRENT_SESSION_BAR",now)
@@ -159,7 +164,7 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
     technical_identity=[]
     if batch.technical_candles is not None:
         try:
-            required_post=set(postclose_starts(windows,cutoff))
+            required_post=set(postclose_starts(windows[:-1] if final_capture else windows,cutoff))
         except ValueError as exc:
             return unavailable(str(exc),now)
         technical_by_time={}
@@ -251,3 +256,4 @@ def build_shadow_snapshot(batch, sessions, *, as_of, config=RegimeConfig(), even
             "reason":final["reasons"],"score":final["score"],"snapshot_id":final["snapshot_id"],"dataset_id":fingerprint,
             "as_of":now.isoformat(),"captured_at":captured.isoformat(),"source":batch.provider,"symbol":"SPX",
             "dte_context":"0DTE_PROXY_ONLY","bar_minutes":5,"config":asdict(config),"rows":result}
+
