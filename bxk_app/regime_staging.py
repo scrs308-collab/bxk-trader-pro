@@ -87,6 +87,7 @@ class StagingShadowRuntime:
         self.cache=ShadowSnapshotCache(settings.owner_user_id,**({"clock":clock} if clock else {}))
         self.closing_enabled=False
         self.closing_observation=None
+        self.closing_preflight=None
         self.worker=ShadowRefreshWorker(cache=self.cache,owner_user_id=settings.owner_user_id,enabled=True)
 
     def require_scoped_owner(self, request):
@@ -118,7 +119,8 @@ class StagingShadowRuntime:
         if result and result.get("session") == day.isoformat():
             return dict(result)
         if now < cutoff:
-            return {"status":"waiting", "session":day.isoformat()}
+            return {"status":"waiting", "session":day.isoformat(),
+                    "preflight": self.closing_preflight if self.closing_preflight and self.closing_preflight.get("session")==day.isoformat() else None}
         if now < cutoff+timedelta(minutes=2):
             return {"status":"capturing", "session":day.isoformat()}
         return {"status":"unavailable", "session":day.isoformat()}
