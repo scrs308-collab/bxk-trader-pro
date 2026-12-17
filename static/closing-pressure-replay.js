@@ -103,7 +103,9 @@
           capturing:"Waiting for settled candles",no_session:"No full cash session",
           unavailable:"Data unavailable"};
         heading.textContent=labels[state.status]||"Data unavailable";
-        detail.textContent="Observation only. No signal without a complete, verified SPX and ES capture.";
+        detail.textContent=state.status==="waiting" && state.preflight ?
+          (state.preflight.status==="verified" ? "One-minute SPX and ES verified"+(state.preflight.volume_available?" · ES volume verified.": " · ES volume unavailable.") : "Feed check failed; the scheduled decision will attempt a fresh capture.") :
+          "Observation only. No signal without a complete, verified SPX and ES capture.";
       }
     } catch {heading.textContent="Data unavailable";detail.textContent="Could not read the current server observation.";}
     finally{live.busy=false;}
