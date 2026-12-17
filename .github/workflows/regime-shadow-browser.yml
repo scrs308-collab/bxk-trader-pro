@@ -6,6 +6,7 @@ on:
       - feature/regime-adx-atr-postclose
       - feature/regime-em-vix1d-parity
       - feature/regime-auto-session-renewal
+      - feature/regime-closing-pressure-live
     paths:
       - '.github/workflows/regime-shadow-browser.yml'
       - 'bxk_app/regime_*.py'
@@ -14,6 +15,7 @@ on:
       - 'scripts/start_runtime.py'
       - 'scripts/prepare_runtime.py'
       - 'tools/regime_preview_bootstrap.py'
+      - 'static/closing-pressure-replay.js'
       - 'static/regime-shadow-chart.js'
       - 'static/regime-shadow-host.js'
       - 'static/regime-shadow-mount.js'
@@ -30,7 +32,7 @@ permissions:
 
 jobs:
   isolated-chart-tests:
-    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal'
+    if: github.ref == 'refs/heads/feature/regime-v2-phase1' || github.ref == 'refs/heads/feature/regime-adx-atr-postclose' || github.ref == 'refs/heads/feature/regime-em-vix1d-parity' || github.ref == 'refs/heads/feature/regime-auto-session-renewal' || github.ref == 'refs/heads/feature/regime-closing-pressure-live'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
