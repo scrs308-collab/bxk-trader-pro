@@ -89,11 +89,27 @@ def scheduled_history(now, session_count=3):
     return tuple(reversed(windows))
 
 
-def capture_windows(now, *, review, session_count=3):
-    windows = scheduled_history(now, session_count)
+def final_window(now):
+    """Only the short settled capture window immediately after today's close."""
+    now=utc(now)
+    window=scheduled_window(now.astimezone(ET).date())
+    if window is None or not utc(window.end)+timedelta(seconds=10) <= now < utc(window.end)+timedelta(minutes=2):
+        raise CalendarUnavailable("FINAL_CAPTURE_WINDOW_CLOSED")
+    return window
+
+
+def capture_windows(now, *, review, session_count=3, final_capture=False):
+    if final_capture:
+        window=final_window(now)
+        if not isinstance(review, ProviderCalendarReview):
+            raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_REQUIRED")
+        windows=scheduled_history(utc(window.end)-timedelta(seconds=1),session_count)
+    else:
+        windows = scheduled_history(now, session_count)
     if isinstance(review, ProviderCalendarReview):
         if not review.valid(now) or review.windows != windows:
             raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_REQUIRED")
     elif not isinstance(review, CalendarReview) or not review.valid(now):
         raise CalendarUnavailable("CALENDAR_REVIEW_REQUIRED")
     return windows
+
