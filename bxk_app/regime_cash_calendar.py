@@ -3,7 +3,8 @@
 Cross-checked published NYSE and Cboe equities schedules for 2026–2027.
 This is NOT an option expiration calendar or trade-hours gate. Scheduled
 dates are not evidence that a market is actually open: a fresh operator
-review of unscheduled closures and provider availability is still required.
+review of unscheduled closures and provider availability is still required, or
+a fresh independently verified provider calendar review in automatic mode.
 """
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -56,14 +57,26 @@ class CalendarReview:
                 and n-t <= timedelta(hours=12))
 
 
-def capture_windows(now, *, review, session_count=3):
+@dataclass(frozen=True)
+class ProviderCalendarReview:
+    """A short-lived, exact provider check, not an operator attestation."""
+    version: str
+    reviewed_at: datetime
+    windows: tuple
+
+    def valid(self, now):
+        n, t = utc(now), utc(self.reviewed_at)
+        return (self.version == CALENDAR_VERSION and t <= n
+                and n-t <= timedelta(seconds=60)
+                and t.astimezone(ET).date() == n.astimezone(ET).date())
+
+
+def scheduled_history(now, session_count=3):
     now=utc(now)
     today=now.astimezone(ET).date()
     current=scheduled_window(today)
     if current is None or not utc(current.start)<=now<utc(current.end):
         raise CalendarUnavailable("MARKET_CLOSED")
-    if not isinstance(review,CalendarReview) or not review.valid(now):
-        raise CalendarUnavailable("CALENDAR_REVIEW_REQUIRED")
     if type(session_count) is not int or not 3 <= session_count <= 10:
         raise CalendarUnavailable("INVALID_WARMUP_WINDOW_COUNT")
     windows=[current]
@@ -74,3 +87,13 @@ def capture_windows(now, *, review, session_count=3):
         if w is not None:
             windows.append(w)
     return tuple(reversed(windows))
+
+
+def capture_windows(now, *, review, session_count=3):
+    windows = scheduled_history(now, session_count)
+    if isinstance(review, ProviderCalendarReview):
+        if not review.valid(now) or review.windows != windows:
+            raise CalendarUnavailable("PROVIDER_CALENDAR_REVIEW_REQUIRED")
+    elif not isinstance(review, CalendarReview) or not review.valid(now):
+        raise CalendarUnavailable("CALENDAR_REVIEW_REQUIRED")
+    return windows
